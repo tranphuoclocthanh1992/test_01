@@ -39,3 +39,4 @@ td select{min-width:118px}td select[data-f=intensity]{min-width:64px}
 .player{margin-top:12px;position:sticky;bottom:10px}
 .ov{position:fixed;inset:0;background:#000a;display:flex;align-items:center;justify-content:center;z-index:50}.dlg{width:min(560px,92vw);max-height:88vh;overflow:auto}
 @media(max-width:1000px){.studio2{grid-template-columns:1fr}}
+main a{color:var(--accent)}main a:hover{filter:brightness(1.2)}

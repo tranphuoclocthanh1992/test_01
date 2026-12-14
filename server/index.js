@@ -10,9 +10,10 @@ const tts = require('./tts');
 const usage = require('./usage');
 const lines = require('./lines');
 const gen = require('./generate');
+const mixer = require('./mixer');
 
 const app = express();
-app.use(express.json({ limit: '25mb' }));
+app.use(express.json({ limit: '60mb' }));
 app.use(express.static(path.join(cfg.ROOT, 'public')));
 
 const wrap = fn => (req, res) => {
@@ -59,6 +60,15 @@ app.post(P + '/lines/:lineId/generate', wrapAsync(async req => {
 app.post(P + '/lines/:lineId/approve', wrap(req => gen.approve(req.params.id, req.params.lineId, (req.body || {}).version)));
 app.post(P + '/lines/:lineId/reject', wrap(req => gen.reject(req.params.id, req.params.lineId)));
 app.get(P + '/audio/:lineId/:version', (req, res) => { try { res.sendFile(gen.audioFile(req.params.id, req.params.lineId, req.params.version)); } catch (e) { res.status(e.status || 500).json({ error: e.message }); } });
+
+// ---- Ghép & xuất ----
+app.get(P + '/export', wrap(req => mixer.overview(req.params.id)));
+app.put(P + '/export/options', wrap(req => mixer.saveOptions(req.params.id, req.body || {})));
+app.post(P + '/assets', wrapAsync(req => mixer.addAsset(req.params.id, req.body || {})));
+app.delete(P + '/assets/:assetId', wrap(req => { mixer.removeAsset(req.params.id, req.params.assetId); return { ok: true }; }));
+app.post(P + '/export/run', wrapAsync(req => mixer.exportAudio(req.params.id, req.body || {})));
+app.get(P + '/export/file/:name', (req, res) => { try { const f = mixer.exportFile(req.params.id, req.params.name); req.query.inline ? res.sendFile(f) : res.download(f, req.params.name); } catch (e) { res.status(e.status || 500).json({ error: e.message }); } });
+app.get(P + '/export/line/:lineId', (req, res) => { try { const r = mixer.lineFile(req.params.id, req.params.lineId); req.query.inline ? res.sendFile(r.file) : res.download(r.file, r.name); } catch (e) { res.status(e.status || 500).json({ error: e.message }); } });
 
 // ---- Thư viện giọng ----
 app.get('/api/voices', wrap(() => ({ voices: voices.list(), catalog: voices.BUILTIN_CATALOG })));

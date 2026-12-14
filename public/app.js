@@ -271,9 +271,82 @@ const views = {
     v._cleanup = () => clearInterval(pollT);
   },
 
-  export(v) {
-    v.innerHTML = `<h1>Xuất file</h1><p class="sub">Xuất từng cảnh hoặc audio hoàn chỉnh (WAV/MP3).</p>
-    <div class="phase">🔧 Sẽ được xây dựng ở <b>Giai đoạn 6</b> bằng FFmpeg: ghép theo thứ tự, khoảng nghỉ, chuẩn hóa âm lượng, fade, nhạc nền tùy chọn.</div>`;
+  async export(v, pid) {
+    const projects = await api('/projects');
+    if (!projects.length) { v.innerHTML = `<h1>Xuất file</h1><div class="phase">Chưa có dự án.</div>`; return; }
+    pid = pid || localStorage.vsProject; if (!projects.some(p => p.id === pid)) pid = projects[0].id; localStorage.vsProject = pid;
+    const [X, Lx] = await Promise.all([api(`/projects/${pid}/export`), api(`/projects/${pid}/lines`)]);
+    const o = X.options, mus = X.assets.filter(a => a.kind === 'music'), sfxA = X.assets.filter(a => a.kind === 'sfx');
+    const fmtSize = b => b > 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.round(b / 1e3) + ' KB';
+    const inp = (id, lbl, val, min, max, step) => `<div><label>${lbl}</label><input id="${id}" type="number" min="${min}" max="${max}" step="${step}" value="${val}"></div>`;
+    const ready = X.missingApproved.length === 0 && X.totalLines > 0;
+    v.innerHTML = `<div class="row sp"><div><h1>Xuất file</h1><p class="sub" style="margin:0">Ghép các câu đã duyệt theo đúng thứ tự, giữ khoảng nghỉ, chuẩn hóa âm thanh và xuất WAV/MP3.</p></div>
+      <div class="row"><label style="margin:0">Dự án</label><select id="xp" style="width:260px">${projects.map(p => `<option value="${p.id}" ${p.id === pid ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div></div>
+    <div class="grid" style="margin-top:18px">${[['Câu đã duyệt', `${X.approvedLines}/${X.totalLines}`], ['Thời lượng dự kiến', fmtDur(X.estimatedSeconds)], ['Bản nháp có thể dùng thay', X.draftAvailable], ['Đã xuất', X.history.length + ' file']]
+      .map(([k, x]) => `<div class="card stat"><span>${k}</span><b style="font-size:22px">${esc(x)}</b></div>`).join('')}</div>
+    ${X.totalLines === 0 ? `<div class="phase">Dự án chưa có câu thoại. Hãy <a href="#/project/${pid}">phân tích kịch bản</a> và tạo audio trong <a href="#/studio/${pid}">Studio</a>.</div>` : `
+    ${!ready ? `<div class="card" style="border-color:var(--warn);margin-bottom:14px">⚠️ Còn <b>${X.missingApproved.length}</b> câu chưa có audio đã duyệt (${X.missingApproved.slice(0, 6).join(', ')}${X.missingApproved.length > 6 ? '…' : ''}). Hãy duyệt trong <a href="#/studio/${pid}">Studio</a>, hoặc tick "dùng cả bản nháp" bên dưới.</div>` : ''}
+    ${X.stale.length ? `<div class="card" style="border-color:var(--warn);margin-bottom:14px">⚠️ ${X.stale.length} câu đã duyệt nhưng nội dung đã sửa sau đó; bản xuất vẫn dùng audio đã duyệt cũ: ${X.stale.slice(0, 5).join(', ')}</div>` : ''}
+    <div class="card" style="margin-bottom:14px"><h2>Tùy chọn ghép</h2><div class="two">
+      ${inp('xg', 'Nghỉ giữa các cảnh (ms)', o.sceneGapMs, 0, 10000, 100)}${inp('xl', 'Im lặng đầu file (ms)', o.leadInMs, 0, 10000, 100)}${inp('xt', 'Im lặng cuối file (ms)', o.tailMs, 0, 20000, 100)}
+      ${inp('xv', 'Âm lượng giọng (dB)', o.gainDb, -30, 20, 0.5)}${inp('xfi', 'Fade in (ms)', o.fadeInMs, 0, 10000, 50)}${inp('xfo', 'Fade out (ms)', o.fadeOutMs, 0, 20000, 100)}
+      <div><label>Chuẩn hóa âm lượng</label><select id="xn"><option value="1" ${o.normalize ? 'selected' : ''}>Bật (đo 2 lượt, chính xác)</option><option value="0" ${!o.normalize ? 'selected' : ''}>Tắt</option></select></div>
+      ${inp('xlu', 'Mục tiêu độ to (LUFS, YouTube ≈ -14…-16)', o.targetLufs, -30, -9, 1)}
+      <div><label>Kênh</label><select id="xs"><option value="1" ${o.stereo ? 'selected' : ''}>Stereo</option><option value="0" ${!o.stereo ? 'selected' : ''}>Mono</option></select></div>
+      <div><label>Chất lượng MP3</label><select id="xk">${[128, 160, 192, 256, 320].map(k => `<option ${k === o.mp3Kbps ? 'selected' : ''}>${k}</option>`).join('')}</select></div></div></div>
+    <div class="card" style="margin-bottom:14px"><h2>Nhạc nền <span class="tag">tùy chọn · mặc định không dùng</span></h2>
+      <div class="row"><select id="xm" style="width:auto;min-width:260px"><option value="">Không dùng nhạc nền</option>${mus.map(a => `<option value="${a.assetId}" ${o.music && o.music.assetId === a.assetId ? 'selected' : ''}>${esc(a.name)} (${fmtDur(a.durationSec)})</option>`).join('')}</select>
+        <input type="file" id="xmf" accept=".wav,.mp3,.m4a,.ogg,.flac" style="display:none"><button class="sec" id="xmb">⬆ Tải nhạc lên</button>${o.music ? `<button class="sec" data-delasset="${o.music.assetId}">Xóa file nhạc</button>` : ''}</div>
+      <div class="two" style="margin-top:6px">${inp('xmv', 'Âm lượng nhạc so với gốc (dB)', o.music ? o.music.volumeDb : -20, -50, 0, 1)}
+        <div><label>Tự hạ nhạc khi có giọng</label><select id="xmd"><option value="1" ${!o.music || o.music.duck ? 'selected' : ''}>Bật</option><option value="0" ${o.music && !o.music.duck ? 'selected' : ''}>Tắt</option></select></div>
+        ${inp('xmfi', 'Nhạc fade in (ms)', o.music ? o.music.fadeInMs : 2000, 0, 20000, 100)}${inp('xmfo', 'Nhạc fade out (ms)', o.music ? o.music.fadeOutMs : 3000, 0, 20000, 100)}</div>
+      <p class="sub" style="font-size:13px;margin:6px 0 0">Nhạc tự lặp nếu ngắn hơn video. Chỉ dùng nhạc bạn có quyền sử dụng. Nhạc chỉ vào bản hoàn chỉnh, không vào file từng cảnh.</p></div>
+    <div class="card" style="margin-bottom:14px"><h2>Hiệu ứng âm thanh <span class="tag">tùy chọn</span></h2>
+      <div class="row"><input type="file" id="xsf" accept=".wav,.mp3,.m4a,.ogg,.flac" style="display:none"><button class="sec" id="xsb">⬆ Tải hiệu ứng lên</button>
+        ${sfxA.map(a => `<span class="tag">${esc(a.name)} <a href="#" data-delasset="${a.assetId}" style="color:var(--bad)">✕</a></span>`).join(' ')}</div>
+      <div id="sfxl" style="margin-top:10px"></div>
+      ${sfxA.length ? `<div class="row" style="margin-top:8px"><button class="sec" id="xsa">＋ Thêm vị trí hiệu ứng</button></div>` : '<p class="sub" style="font-size:13px;margin:8px 0 0">Tải một file hiệu ứng lên để đặt vào đầu file, đầu một cảnh, hoặc một câu.</p>'}</div>
+    <div class="card" style="margin-bottom:14px"><h2>Xuất bản hoàn chỉnh</h2><div class="row">
+      <label style="margin:0;color:var(--text)"><input type="checkbox" id="xfw" checked style="width:auto"> WAV</label><label style="margin:0;color:var(--text)"><input type="checkbox" id="xfm" style="width:auto"> MP3</label>
+      <label style="margin:0;color:var(--text)"><input type="checkbox" id="xdr" style="width:auto" ${ready ? '' : 'checked'}> Dùng cả bản nháp chưa duyệt</label>
+      <button id="xgo" ${X.approvedLines + (X.draftAvailable) ? '' : 'disabled'}>🎬 Ghép và xuất</button><span id="xst" class="sub" style="margin:0"></span></div></div>
+    <div class="card" style="margin-bottom:14px"><h2>Xuất riêng từng cảnh</h2><table><tr><th>Cảnh</th><th>Đã duyệt</th><th></th></tr>
+      ${X.scenes.map(sc => `<tr><td>${sc.id}${sc.title ? ' · ' + esc(sc.title) : ''}</td><td>${sc.approved}/${sc.lines}</td><td><button class="sec" data-scene="${sc.id}">Xuất cảnh này</button></td></tr>`).join('')}</table></div>
+    <div class="card" style="margin-bottom:14px"><h2>File đã xuất (${X.history.length})</h2>${X.history.length ? `<table><tr><th>File</th><th>Loại</th><th>Dài</th><th>Dung lượng</th><th>Nghe / tải</th></tr>
+      ${X.history.slice(0, 30).map(h => `<tr><td style="font-size:12px;word-break:break-all">${esc(h.file)}${h.withMusic ? ' 🎵' : ''}${h.usedDrafts ? ' <span class="tag warn">có bản nháp</span>' : ''}</td><td>${h.kind === 'scene' ? 'Cảnh ' + h.scene : 'Hoàn chỉnh'} · ${h.format.toUpperCase()}</td><td>${fmtDur(h.durationSec)}</td><td>${fmtSize(h.sizeBytes)}</td>
+        <td><audio controls preload="none" style="height:32px;width:220px" src="/api/projects/${pid}/export/file/${h.file}?inline=1"></audio> <a href="/api/projects/${pid}/export/file/${h.file}" download>⬇ Tải</a></td></tr>`).join('')}</table>` : '<div class="empty">Chưa xuất file nào.</div>'}</div>
+    <div class="card"><h2>Tải riêng từng đoạn (từng câu)</h2><details><summary style="cursor:pointer;color:var(--mute)">Hiện ${Lx.lines.filter(l => (l.versions || []).length).length} câu đã có audio</summary><table style="margin-top:8px">
+      ${Lx.lines.filter(l => (l.versions || []).length).map(l => `<tr><td style="font-size:12px">${l.id}</td><td>${l.speaker}</td><td style="color:var(--mute)">${esc(l.text.slice(0, 70))}</td><td><span class="tag ${l.audioStatus === 'đã duyệt' ? 'ok' : 'warn'}">${l.audioStatus}</span></td><td><a href="/api/projects/${pid}/export/line/${l.id}" download>⬇ WAV</a></td></tr>`).join('')}</table></details></div>`}`;
+
+    $('#xp').onchange = e => (location.hash = '#/export/' + e.target.value);
+    if (!X.totalLines) return;
+    let sfx = o.sfx.map(x => ({ ...x }));
+    const sceneOpts = X.scenes.map(sc => `scene:${sc.id}`), lineOpts = Lx.lines.map(l => `line:${l.id}`);
+    const drawSfx = () => { $('#sfxl').innerHTML = sfx.map((s, i) => `<div class="row" style="margin-bottom:6px" data-i="${i}">
+      <select data-k="assetId" style="width:auto">${sfxA.map(a => `<option value="${a.assetId}" ${a.assetId === s.assetId ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>
+      <select data-k="at" style="width:auto"><option value="start" ${s.at === 'start' ? 'selected' : ''}>Đầu file</option>${X.scenes.map(sc => `<option value="scene:${sc.id}" ${s.at === 'scene:' + sc.id ? 'selected' : ''}>Đầu cảnh ${sc.id}</option>`).join('')}${Lx.lines.map(l => `<option value="line:${l.id}" ${s.at === 'line:' + l.id ? 'selected' : ''}>Câu ${l.id}</option>`).join('')}</select>
+      <input data-k="offsetMs" type="number" value="${s.offsetMs}" style="width:110px" title="Lệch (ms), âm = sớm hơn"> ms <input data-k="volumeDb" type="number" value="${s.volumeDb}" style="width:90px" title="Âm lượng dB"> dB <button class="sec" data-rm="${i}">✕</button></div>`).join('');
+      $('#sfxl').querySelectorAll('[data-k]').forEach(el => el.onchange = () => { const i = +el.closest('[data-i]').dataset.i; sfx[i][el.dataset.k] = ['offsetMs', 'volumeDb'].includes(el.dataset.k) ? +el.value : el.value; });
+      $('#sfxl').querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { sfx.splice(+b.dataset.rm, 1); drawSfx(); }); };
+    drawSfx(); if ($('#xsa')) $('#xsa').onclick = () => { sfx.push({ assetId: sfxA[0].assetId, at: 'start', offsetMs: 0, volumeDb: -6 }); drawSfx(); };
+    const collect = () => ({ sceneGapMs: +$('#xg').value, leadInMs: +$('#xl').value, tailMs: +$('#xt').value, gainDb: +$('#xv').value, fadeInMs: +$('#xfi').value, fadeOutMs: +$('#xfo').value,
+      normalize: $('#xn').value === '1', targetLufs: +$('#xlu').value, stereo: $('#xs').value === '1', mp3Kbps: +$('#xk').value, sfx,
+      music: $('#xm').value ? { assetId: $('#xm').value, volumeDb: +$('#xmv').value, duck: $('#xmd').value === '1', fadeInMs: +$('#xmfi').value, fadeOutMs: +$('#xmfo').value } : null });
+    const upload = (kind, inputId) => guard(async e => {
+      const f = e.target.files[0]; if (!f) return; if (f.size > 40e6) throw new Error('File quá lớn (tối đa ~40MB). Hãy dùng MP3.');
+      const buf = new Uint8Array(await f.arrayBuffer()); let bin = ''; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+      toast('Đang tải lên…'); await api(`/projects/${pid}/assets`, 'POST', { kind, filename: f.name, data: btoa(bin) }); await api(`/projects/${pid}/export/options`, 'PUT', collect()); toast('Đã tải lên ' + f.name, 'ok'); render();
+    });
+    $('#xmb').onclick = () => $('#xmf').click(); $('#xmf').onchange = upload('music'); $('#xsb').onclick = () => $('#xsf').click(); $('#xsf').onchange = upload('sfx');
+    v.querySelectorAll('[data-delasset]').forEach(b => b.onclick = guard(async e => { e.preventDefault(); if (!confirm('Xóa file này khỏi dự án?')) return; await api(`/projects/${pid}/assets/${b.dataset.delasset}`, 'DELETE'); render(); }));
+    const exportRun = guard(async body => {
+      const st = $('#xst'); st.textContent = '⏳ Đang ghép bằng FFmpeg…'; document.querySelectorAll('#xgo,[data-scene]').forEach(b => (b.disabled = true));
+      try { await api(`/projects/${pid}/export/options`, 'PUT', collect()); const r = await api(`/projects/${pid}/export/run`, 'POST', body);
+        toast(`Đã xuất ${r.exports.map(e => e.file).join(', ')}${r.warnings.length ? ' – ' + r.warnings[0] : ''}`, r.warnings.length ? '' : 'ok'); render(); }
+      finally { st.textContent = ''; document.querySelectorAll('#xgo,[data-scene]').forEach(b => (b.disabled = false)); }
+    });
+    $('#xgo').onclick = () => { const formats = [$('#xfw').checked && 'wav', $('#xfm').checked && 'mp3'].filter(Boolean); exportRun({ kind: 'final', formats, includeDrafts: $('#xdr').checked }); };
+    v.querySelectorAll('[data-scene]').forEach(b => b.onclick = () => { const formats = [$('#xfw').checked && 'wav', $('#xfm').checked && 'mp3'].filter(Boolean); exportRun({ kind: 'scene', sceneId: b.dataset.scene, formats, includeDrafts: $('#xdr').checked }); });
   },
 
   async settings(v) {
