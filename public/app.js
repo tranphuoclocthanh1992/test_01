@@ -110,7 +110,7 @@ const views = {
 
   async voices(v) {
     const { voices, catalog } = await api('/voices');
-    const TYPE = { builtin: 'Có sẵn', designed: 'Thiết kế', cloned: 'Nhân bản' };
+    const TYPE = { builtin: 'Có sẵn', designed: 'Thiết kế', cloned: 'Nhân bản', recorded: 'Thu sẵn (giọng của bạn)' };
     const MODEL = { flash: 'Flash TTS (chất lượng)', 'flash-lite': 'Flash-Lite TTS (tiết kiệm)' };
     const G = { M: 'Nam', F: 'Nữ' };
     v.innerHTML = `<h1>Thư viện giọng</h1><p class="sub">7 hồ sơ nhân vật cố định. <b>Voice ID</b> là mã của ứng dụng và được giữ nguyên; <b>giọng nền</b> là giọng có sẵn của model gán cho nhân vật.</p>
@@ -120,7 +120,7 @@ const views = {
       <p style="font-size:13px;color:var(--mute);margin:0 0 10px">${esc(x.description)}</p>
       <div style="font-size:12px;color:var(--mute)">Voice ID: <code>${esc(x.voiceId)}</code><br>Model mặc định: ${MODEL[x.defaultModel]}</div>
       <div class="row" style="margin-top:12px"><button class="sec" data-edit="${x.code}">Chỉnh sửa</button>
-      <button class="sec" data-prev="${x.code}">▶ Nghe thử</button></div><audio controls style="width:100%;margin-top:10px;display:none" data-aud="${x.code}"></audio></div>`).join('')}</div>
+      <button class="sec" data-prev="${x.code}" ${x.type === 'recorded' ? 'disabled title="Giọng thu sẵn: tải file thu âm ở Studio"' : ''}>▶ Nghe thử</button></div><audio controls style="width:100%;margin-top:10px;display:none" data-aud="${x.code}"></audio></div>`).join('')}</div>
     <div id="vedit"></div>`;
     v.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => edit(voices.find(x => x.code === b.dataset.edit)));
     v.querySelectorAll('[data-prev]').forEach(b => b.onclick = guard(async () => {
@@ -144,6 +144,7 @@ const views = {
       <div><label>Model mặc định</label><select id="vm">${Object.entries(MODEL).map(([k, t]) => `<option value="${k}" ${x.defaultModel === k ? 'selected' : ''}>${t}</option>`).join('')}</select></div></div>
       <label>Mô tả</label><input id="vd" value="${esc(x.description)}">
       <label>Chỉ dẫn tính cách (dùng làm chỉ dẫn diễn xuất, không bị đọc thành tiếng)</label><textarea id="vs" style="min-height:70px">${esc(x.persona)}</textarea>
+      <div id="vr" style="display:${x.type === 'recorded' ? 'block' : 'none'}"><div class="phase" style="margin-top:12px">🎤 Dùng giọng tự thu của bạn: ứng dụng <b>không</b> tạo audio bằng TTS cho nhân vật này. Ở <b>Studio</b>, mỗi câu của nhân vật này có nút <b>Tải audio thu sẵn</b>; file được đổi sang WAV, cắt khoảng lặng đầu/cuối rồi duyệt và ghép như thường. Chỉ tải audio bạn có quyền sử dụng. Không tốn phí API.</div></div>
       <div id="vc" style="display:${x.type === 'cloned' ? 'block' : 'none'}"><div class="phase" style="margin-top:12px">⚠️ Giọng nhân bản chỉ dùng khi bạn có sự cho phép hợp lệ của chủ giọng. Gemini TTS có sẵn có thể không hỗ trợ nhân bản; việc tạo audio sẽ được kiểm tra ở Giai đoạn 3.
         <label>Chủ sở hữu giọng</label><input id="co" value="${esc(x.consent?.owner || '')}">
         <label>Ghi chú về sự cho phép</label><input id="cn" value="${esc(x.consent?.note || '')}">
@@ -152,7 +153,7 @@ const views = {
         <button class="sec" id="vrot">Đổi voice ID…</button><button class="sec" id="vclose">Đóng</button></div>
       <h2 style="margin-top:20px">Lịch sử thay đổi</h2><div style="font-size:13px;color:var(--mute)">${[...x.history].reverse().map(h => `${new Date(h.at).toLocaleString('vi-VN')} – ${esc(h.change)}`).join('<br>')}</div></div>`;
       box.scrollIntoView({ behavior: 'smooth' });
-      $('#vt').onchange = e => ($('#vc').style.display = e.target.value === 'cloned' ? 'block' : 'none');
+      $('#vt').onchange = e => { $('#vc').style.display = e.target.value === 'cloned' ? 'block' : 'none'; $('#vr').style.display = e.target.value === 'recorded' ? 'block' : 'none'; };
       const save = patch => guard(async () => { await api('/voices/' + x.code, 'PATCH', patch); toast('Đã lưu', 'ok'); render(); });
       $('#vsave').onclick = () => {
         const patch = { name: $('#vn').value, gender: $('#vg').value, type: $('#vt').value, providerVoice: $('#vp').value, defaultModel: $('#vm').value, description: $('#vd').value, persona: $('#vs').value };
@@ -196,7 +197,7 @@ const views = {
       const blocked = pv.overLimit || pv.errors.length;
       const html = `<h2>${title}</h2><table>
         <tr><td>Số câu sẽ tạo</td><td><b>${pv.count}</b></td></tr><tr><td>Số lượt gọi API</td><td><b>${pv.apiCalls}</b> (${pv.cached} câu lấy từ bộ nhớ đệm, miễn phí)</td></tr>
-        <tr><td>Bỏ qua (giữ nguyên)</td><td>${pv.skipped.approved} đã duyệt · ${pv.skipped.pending} chờ duyệt</td></tr>
+        <tr><td>Bỏ qua (giữ nguyên)</td><td>${pv.skipped.approved} đã duyệt · ${pv.skipped.pending} chờ duyệt${pv.skipped.recorded ? ' · ' + pv.skipped.recorded + ' giọng thu sẵn (bạn tự tải file)' : ''}</td></tr>
         <tr><td>Thời lượng ước tính</td><td>${fmtDur(pv.estimate.approxSeconds)}</td></tr><tr><td>Chi phí ước tính</td><td><b>${money(pv.estimate.costUsd)}</b> (giá tham khảo, có thể lệch)</td></tr></table>
         ${pv.overLimit ? `<p class="tag bad">Vượt giới hạn ${pv.maxLinesPerBatch} câu mỗi lần. Hãy tạo theo cảnh, hoặc tăng giới hạn trong Cài đặt.</p>` : ''}
         ${pv.errors.length ? `<p class="tag bad">${esc(pv.errors[0])}</p>` : ''}
@@ -237,6 +238,7 @@ const views = {
     }
     function drawEditor() {
       const l = lineBy(sel); if (!l) return;
+      const recV = (vl.find(x => x.code === l.speaker) || {}).type === 'recorded';
       const n = (id, lbl, val, min, max, step) => `<div><label>${lbl}</label><input id="${id}" type="number" min="${min}" max="${max}" step="${step}" value="${val}"></div>`;
       $('#ed').innerHTML = `<div class="row sp"><h2 style="margin:0">${l.id} <span class="tag ${ST[l.audioStatus]}">${l.audioStatus}</span>${l.approvedStale ? ' <span class="tag warn">bản đã duyệt cũ, nội dung đã đổi</span>' : ''}</h2><span class="sub" style="margin:0;font-size:13px">${l.speaker} · ${l.durationSec ? l.durationSec.toFixed(1) + ' giây' : 'chưa có audio'}</span></div>
         ${l.lastError ? `<p class="tag bad" style="margin:8px 0">${esc(l.lastError)}</p>` : ''}
@@ -248,13 +250,19 @@ const views = {
           ${n('eb', 'Nghỉ trước (ms)', l.pauseBeforeMs, 0, 5000, 50)}${n('ea', 'Nghỉ sau (ms)', l.pauseAfterMs, 0, 5000, 50)}</div>
         <p style="font-size:13px;color:var(--mute);margin:10px 0 0">Chỉ dẫn diễn xuất gửi kèm: <code>${l.direction ? esc(l.direction) : '(đọc bình thường, không gửi chỉ dẫn)'}</code></p>
         <div class="row" style="margin-top:14px"><button class="sec" id="esv">💾 Lưu chỉnh sửa</button>
-          <button id="eg">${(l.versions || []).length ? '🔁 Tạo lại' : '🎙 Tạo audio'}</button><button id="eap" style="background:var(--ok)" ${(l.versions || []).length ? '' : 'disabled'}>✅ Duyệt</button><button class="danger" id="erj" ${(l.versions || []).length ? '' : 'disabled'}>❌ Từ chối</button></div>`;
+          <button id="eg" ${recV ? 'disabled title="Nhân vật này dùng giọng thu sẵn"' : ''}>${(l.versions || []).length ? '🔁 Tạo lại' : '🎙 Tạo audio'}</button><button class="${recV ? '' : 'sec'}" id="erec">🎤 Tải audio thu sẵn</button><input type="file" id="erecf" accept=".wav,.mp3,.m4a,.ogg,.flac,.aac,.webm" style="display:none"><button id="eap" style="background:var(--ok)" ${(l.versions || []).length ? '' : 'disabled'}>✅ Duyệt</button><button class="danger" id="erj" ${(l.versions || []).length ? '' : 'disabled'}>❌ Từ chối</button></div>`;
       $('#ed').querySelectorAll('input,textarea,select').forEach(e => (e.oninput = () => (dirty = true)));
       const patch = () => ({ text: $('#et').value, speaker: $('#es').value, emotion: $('#ee').value, model: $('#em').value, intensity: $('#ei').value, speed: $('#esp').value, pitch: $('#epi').value, pauseBeforeMs: $('#eb').value, pauseAfterMs: $('#ea').value });
       const saveEd = async () => { if (!dirty) return; await api(`/projects/${pid}/lines/${l.id}`, 'PATCH', patch()); dirty = false; await reload(); };
       $('#esv').onclick = guard(async () => { dirty = true; await saveEd(); toast('Đã lưu', 'ok'); });
       $('#eg').onclick = guard(async () => { await saveEd(); const cur = lineBy(sel); const regen = (cur.versions || []).length > 0;
         await confirmGen({ scope: 'line', lineId: sel, fresh: regen, force: cur.audioStatus === 'đã duyệt' || cur.audioStatus === 'chờ duyệt' }, regen ? 'Tạo lại câu ' + sel + ' (phiên bản mới, giữ các bản cũ)' : 'Tạo audio câu ' + sel); });
+      $('#erec').onclick = () => $('#erecf').click();
+      $('#erecf').onchange = guard(async e => {
+        const f = e.target.files[0]; if (!f) return; if (f.size > 40e6) throw new Error('File quá lớn (tối đa ~40MB)');
+        await saveEd(); const buf = new Uint8Array(await f.arrayBuffer()); let bin = ''; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+        toast('Đang xử lý file thu âm…'); await api(`/projects/${pid}/lines/${sel}/recording`, 'POST', { filename: f.name, data: btoa(bin) }); toast('Đã nhập audio thu sẵn. Hãy nghe rồi Duyệt.', 'ok'); await reload();
+      });
       $('#eap').onclick = guard(async () => { const ver = +($('#vsel') || {}).value || undefined; await api(`/projects/${pid}/lines/${l.id}/approve`, 'POST', { version: ver }); toast('Đã duyệt', 'ok'); await reload(); });
       $('#erj').onclick = guard(async () => { await api(`/projects/${pid}/lines/${l.id}/reject`, 'POST'); toast('Đã từ chối'); await reload(); });
     }
@@ -262,7 +270,7 @@ const views = {
       const l = lineBy(sel), vs = (l && l.versions) || [];
       if (!vs.length) { $('#pl').innerHTML = `<span class="sub" style="margin:0">Chưa có audio cho câu này. Bấm <b>Tạo audio</b> (sẽ hiện chi phí để bạn xác nhận).</span>`; return; }
       const cur = l.currentVersion || vs[vs.length - 1].v;
-      $('#pl').innerHTML = `<div class="row"><label style="margin:0">Phiên bản</label><select id="vsel" style="width:auto">${vs.map(x => `<option value="${x.v}" ${x.v === cur ? 'selected' : ''}>v${x.v} · ${x.durationSec.toFixed(1)}s · ${x.model === 'flash' ? 'Flash' : 'Flash-Lite'}${l.approvedVersion === x.v ? ' ✅ đã duyệt' : ''}</option>`).join('')}</select>
+      $('#pl').innerHTML = `<div class="row"><label style="margin:0">Phiên bản</label><select id="vsel" style="width:auto">${vs.map(x => `<option value="${x.v}" ${x.v === cur ? 'selected' : ''}>v${x.v} · ${x.durationSec.toFixed(1)}s · ${x.source === 'recorded' ? '🎤 thu sẵn' : x.model === 'flash' ? 'Flash' : 'Flash-Lite'}${l.approvedVersion === x.v ? ' ✅ đã duyệt' : ''}</option>`).join('')}</select>
         <audio id="au" controls style="flex:1;min-width:260px" src="/api/projects/${pid}/audio/${l.id}/${cur}"></audio></div>`;
       $('#vsel').onchange = e => { $('#au').src = `/api/projects/${pid}/audio/${l.id}/${e.target.value}`; $('#au').play(); };
     }
@@ -375,6 +383,10 @@ const views = {
       <label>Ngưỡng cảnh báo chi phí (USD)</label><input id="bl" type="number" min="0" step="1" value="${s.budgetLimitUsd}">
       <label>Chế độ chọn model mặc định</label><select id="mm">${[['auto', 'Tự động theo loại câu'], ['quality', 'Chất lượng (Flash TTS)'], ['economy', 'Tiết kiệm (Flash-Lite TTS)']].map(([k, t]) => `<option value="${k}" ${s.defaultModelMode === k ? 'selected' : ''}>${t}</option>`).join('')}</select>
       <div style="margin-top:12px"><button id="ps">Lưu cài đặt</button></div></div>
+    <div class="card" style="margin-bottom:18px"><h2>🧪 Kiểm thử toàn bộ bằng kịch bản mẫu</h2>
+      <p class="sub" style="font-size:13px;margin:0 0 10px">Chạy thử cả quy trình với một kịch bản tiếng Việt mẫu: kiểm tra FFmpeg và quyền model, phân tích kịch bản, <b>tạo audio thật bằng Gemini</b>, bộ nhớ đệm, phiên bản, ghép và xuất WAV/MP3; tự đo thời lượng, độ to, tiếng rè cuối câu. Tạo một dự án thử riêng, không đụng vào dự án của bạn.</p>
+      <div id="stinfo" class="sub" style="font-size:13px;margin:0 0 10px">Đang tải…</div>
+      <div class="row"><button id="stgo">▶ Chạy kiểm thử</button><button class="danger" id="ststop" style="display:none">⏹ Dừng</button></div><div id="stres" style="margin-top:12px"></div></div>
     <div class="card"><h2>Hệ thống</h2><table>
       <tr><td>Node.js</td><td>${esc(sys.node)}</td></tr><tr><td>FFmpeg</td><td>${sys.ffmpeg ? esc(sys.ffmpeg) : '<span class="tag bad">Chưa cài – cần cho Giai đoạn 6</span>'}</td></tr>
       <tr><td>Thư mục dữ liệu</td><td><code>${esc(sys.dataDir)}</code></td></tr></table></div>`;
@@ -391,6 +403,23 @@ const views = {
           + (Object.values(a.models).some(m => !m.available) ? `<div class="sub" style="margin-top:8px">Các model TTS tài khoản bạn thấy được: ${a.similar.length ? a.similar.map(n => `<code>${esc(n)}</code>`).join(' ') : '(không có)'}. Sửa Model ID ở trên cho khớp rồi lưu.</div>` : '');
       } catch (e) { $('#chkres').innerHTML = `<span class="tag bad">Lỗi</span> ${esc(e.message)}`; }
     });
+    const stIcon = { ok: '✅', warn: '⚠️', fail: '❌', running: '⏳', stopped: '⏹' };
+    const drawSt = r => {
+      if (!r || r.status === 'idle') { $('#stres').innerHTML = ''; return; }
+      const run = r.status === 'running';
+      $('#stgo').disabled = run; $('#ststop').style.display = run ? '' : 'none';
+      const out = r.outputs, base = f => f.split(/[\\/]/).pop();
+      $('#stres').innerHTML = `<table>${r.steps.map(x => `<tr><td style="width:34px">${stIcon[x.status] || ''}</td><td style="width:34%"><b>${esc(x.name)}</b></td><td style="font-size:13px;color:var(--mute)">${esc(x.detail || '')}${x.status === 'running' && r.current ? ' (' + r.current + ')' : ''}</td></tr>`).join('')}</table>
+        ${r.status === 'running' ? '<p class="sub" style="font-size:13px">⏳ Đang chạy, có thể mất 1–3 phút…</p>' : `<p style="margin:10px 0 0"><span class="tag ${r.status === 'done' ? 'ok' : r.status === 'warn' ? 'warn' : 'bad'}">${{ done: 'ĐẠT', warn: 'ĐẠT, CÓ CẢNH BÁO', error: 'KHÔNG ĐẠT', stopped: 'ĐÃ DỪNG' }[r.status]}</span> ${r.error ? esc(r.error) : ''}
+        ${r.summary ? `<span class="sub" style="font-size:13px"> · ${r.summary.apiCalls} lượt gọi API · chi phí ước tính $${(r.summary.costUsd || 0).toFixed(4)}</span>` : ''}</p>`}
+        ${out && r.projectId ? `<p class="sub" style="font-size:13px;margin:10px 0 4px">Nghe kết quả bằng tai để đánh giá chất lượng giọng:</p><audio controls src="/api/projects/${r.projectId}/export/file/${base(out.wav)}?inline=1" style="width:100%"></audio><p style="font-size:13px"><a href="#/export/${r.projectId}">Mở màn Xuất file của dự án thử →</a></p>` : ''}`;
+    };
+    let stT; const stPoll = () => { clearInterval(stT); stT = setInterval(guard(async () => { const r = await api('/selftest/status'); drawSt(r); if (r.status !== 'running') clearInterval(stT); }), 1500); };
+    api('/selftest/plan').then(p => { $('#stinfo').innerHTML = `Kịch bản mẫu: <b>${p.scenes} cảnh, ${p.lines} câu, ${p.characters} ký tự</b> · dự kiến ~${p.apiCallsExpected} lượt gọi API · chi phí ước tính <b>$${p.estimate.costUsd.toFixed(3)}</b> (giá tham khảo) · FFmpeg ${p.ffmpeg ? '✅' : '❌'} · Khóa API ${p.apiKeyConfigured ? '✅' : '❌ chưa có'}`; if (!p.ffmpeg || !p.apiKeyConfigured) $('#stgo').disabled = true; window._stplan = p; });
+    api('/selftest/status').then(r => { drawSt(r); if (r.status === 'running') stPoll(); });
+    $('#stgo').onclick = guard(async () => { const p = window._stplan; if (!confirm(`Bài kiểm thử sẽ gọi API Gemini thật khoảng ${p.apiCallsExpected} lần cho ${p.lines} câu, chi phí ước tính khoảng $${p.estimate.costUsd.toFixed(3)} (có thể lệch). Tiếp tục?`)) return; drawSt(await api('/selftest/start', 'POST', { confirm: true })); stPoll(); });
+    $('#ststop').onclick = guard(async () => { drawSt(await api('/selftest/stop', 'POST')); });
+    v._cleanup = () => clearInterval(stT);
     api('/tts/usage').then(u => { const t = u.totals; $('#usage').innerHTML = `<table><tr><td>Lượt gọi API</td><td>${t.calls}</td><td>Lấy từ bộ nhớ đệm</td><td>${t.cacheHits}</td></tr>
       <tr><td>Token nhập</td><td>${t.inputTokens}</td><td>Token audio xuất</td><td>${t.outputTokens}</td></tr>
       <tr><td>Lỗi</td><td>${t.errors}</td><td>Chi phí ước tính</td><td>$${t.costUsd.toFixed(4)}</td></tr></table>`; });

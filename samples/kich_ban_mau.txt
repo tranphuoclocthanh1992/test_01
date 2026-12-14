@@ -1,0 +1,14 @@
+# Cảnh 1: Buổi tối cuối cùng
+Trời đã khuya. Căn bếp nhỏ chỉ còn ánh đèn vàng, và Lan ngồi đó, đối diện người đàn ông cô đã yêu suốt mười năm.
+NU01 (giọng run run): Em đã chờ anh suốt mười năm... vậy mà hôm nay anh lại nói chúng ta nên kết thúc.
+NAM01 (lạnh lùng): Anh xin lỗi. Anh không còn cảm thấy như trước nữa.
+NU01 (nghẹn ngào): Một lời xin lỗi thì đổi được gì, hả anh?
+Anh quay đi. Tiếng cửa khép lại rất khẽ, nhưng với cô, nó vang lên như một tiếng vỡ.
+
+# Cảnh 2: Nhà mẹ chồng
+Sáng hôm sau, Lan trở về căn nhà từng gọi là gia đình, hy vọng còn ai đó chịu lắng nghe mình.
+NU02 (trách móc): Tại sao con lại làm khổ thằng bé như vậy? Hôn nhân không phải chuyện để con muốn bỏ là bỏ!
+NU01 (tức giận): Con làm khổ anh ấy sao? Mẹ có biết con đã chịu đựng những gì không?
+NU02 (lạnh lùng): Phụ nữ nhà này xưa nay chưa ai bỏ chồng cả.
+NU01 (dịu dàng): Mẹ ơi, con chỉ mong một lần mẹ nhìn con như một người con gái của mẹ.
+Căn phòng im lặng rất lâu. Ngoài sân, tiếng gió lùa qua hàng cau, nghe như tiếng ai đó đang thở dài.

@@ -11,6 +11,7 @@ const usage = require('./usage');
 const lines = require('./lines');
 const gen = require('./generate');
 const mixer = require('./mixer');
+const selftest = require('./selftest');
 
 const app = express();
 app.use(express.json({ limit: '60mb' }));
@@ -57,6 +58,7 @@ app.post(P + '/lines/:lineId/generate', wrapAsync(async req => {
   if (cur && cur.audioStatus === 'đã duyệt' && b.allowApproved !== true) throw store.httpError(409, 'Câu đã duyệt. Cần xác nhận rõ ràng nếu muốn tạo lại (file đã duyệt vẫn được giữ).');
   return gen.generateLine(req.params.id, req.params.lineId, { fresh: b.fresh === true });
 }));
+app.post(P + '/lines/:lineId/recording', wrapAsync(req => gen.addRecording(req.params.id, req.params.lineId, req.body || {})));
 app.post(P + '/lines/:lineId/approve', wrap(req => gen.approve(req.params.id, req.params.lineId, (req.body || {}).version)));
 app.post(P + '/lines/:lineId/reject', wrap(req => gen.reject(req.params.id, req.params.lineId)));
 app.get(P + '/audio/:lineId/:version', (req, res) => { try { res.sendFile(gen.audioFile(req.params.id, req.params.lineId, req.params.version)); } catch (e) { res.status(e.status || 500).json({ error: e.message }); } });
@@ -69,6 +71,12 @@ app.delete(P + '/assets/:assetId', wrap(req => { mixer.removeAsset(req.params.id
 app.post(P + '/export/run', wrapAsync(req => mixer.exportAudio(req.params.id, req.body || {})));
 app.get(P + '/export/file/:name', (req, res) => { try { const f = mixer.exportFile(req.params.id, req.params.name); req.query.inline ? res.sendFile(f) : res.download(f, req.params.name); } catch (e) { res.status(e.status || 500).json({ error: e.message }); } });
 app.get(P + '/export/line/:lineId', (req, res) => { try { const r = mixer.lineFile(req.params.id, req.params.lineId); req.query.inline ? res.sendFile(r.file) : res.download(r.file, r.name); } catch (e) { res.status(e.status || 500).json({ error: e.message }); } });
+
+// ---- Kiểm thử toàn bộ bằng kịch bản mẫu ----
+app.get('/api/selftest/plan', wrap(() => selftest.plan()));
+app.get('/api/selftest/status', wrap(() => selftest.status()));
+app.post('/api/selftest/start', wrapAsync(req => selftest.start(req.body || {})));
+app.post('/api/selftest/stop', wrap(() => selftest.stop()));
 
 // ---- Thư viện giọng ----
 app.get('/api/voices', wrap(() => ({ voices: voices.list(), catalog: voices.BUILTIN_CATALOG })));

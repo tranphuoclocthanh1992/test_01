@@ -18,6 +18,7 @@ const needsAudio = l => ELIGIBLE.has(l.audioStatus);
 function params(l, variant) {
   const v = voices.list().find(x => x.code === l.speaker);
   if (!v) throw store.httpError(400, `Nhân vật ${l.speaker} không tồn tại`);
+  if (v.type === 'recorded') throw store.httpError(400, `${v.code} dùng giọng thu sẵn của bạn: hãy tải file thu âm cho câu ${l.id} (nút "Tải audio thu sẵn"), không tạo bằng TTS.`);
   if (v.type === 'cloned') throw store.httpError(400, `${v.code} là giọng nhân bản, Gemini TTS chưa hỗ trợ tạo audio.`);
   return { text: l.text, modelKey: l.model, providerVoice: v.providerVoice, direction: director.buildDirection(l), variant };
 }
@@ -31,8 +32,10 @@ function select(projectId, { scope, lineId, sceneId, ids, limit, force }) {
   else if (scope === 'ids') pool = d.lines.filter(l => (ids || []).includes(l.id));
   else if (scope === 'all') pool = d.lines;
   else throw store.httpError(400, 'Phạm vi không hợp lệ');
-  const skipped = { approved: 0, pending: 0 };
+  const recordedCodes = new Set(voices.list().filter(v => v.type === 'recorded').map(v => v.code));
+  const skipped = { approved: 0, pending: 0, recorded: 0 };
   let sel = pool.filter(l => {
+    if (recordedCodes.has(l.speaker)) { skipped.recorded++; return false; }   // giọng thu sẵn: người dùng tự tải file
     if (scope === 'line' && force) return true;
     if (l.audioStatus === 'đã duyệt') { skipped.approved++; return false; }
     if (l.audioStatus === 'chờ duyệt') { skipped.pending++; return false; }
@@ -135,4 +138,29 @@ function getJob(id) { const j = jobs.get(id); if (!j) throw store.httpError(404,
 function stopJob(id) { const j = jobs.get(id); if (!j) throw store.httpError(404, 'Không tìm thấy tiến trình'); j.stop = true; return publicJob(j); }
 function activeJob() { return running ? publicJob(running) : null; }
 
-module.exports = { preview, generateLine, approve, reject, audioFile, startJob, getJob, stopJob, activeJob, select, fname };
+// Nhập audio thu sẵn (giọng của chính người dùng) cho một câu: đổi sang WAV 24kHz mono, cắt khoảng lặng đầu/cuối; không gọi API, không tốn phí
+const os = require('os'), { execFile } = require('child_process');
+async function addRecording(projectId, lineId, { filename, data }) {
+  const ext = path.extname(String(filename || '')).toLowerCase();
+  if (!['.wav', '.mp3', '.m4a', '.ogg', '.flac', '.aac', '.webm'].includes(ext)) throw store.httpError(400, 'Chỉ hỗ trợ .wav .mp3 .m4a .ogg .flac .aac .webm');
+  const buf = Buffer.from(String(data || ''), 'base64'); if (!buf.length) throw store.httpError(400, 'File rỗng');
+  if (!lines.load(projectId).lines.find(l => l.id === lineId)) throw store.httpError(404, 'Không tìm thấy câu');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vsrec-')), src = path.join(tmp, 'in' + ext), out = path.join(tmp, 'out.wav');
+  try {
+    fs.writeFileSync(src, buf);
+    await new Promise((res, rej) => execFile('ffmpeg', ['-hide_banner', '-nostdin', '-y', '-i', src, '-af', 'silenceremove=start_periods=1:start_threshold=-50dB:start_silence=0.05,areverse,silenceremove=start_periods=1:start_threshold=-50dB:start_silence=0.05,areverse',
+      '-ar', '24000', '-ac', '1', '-c:a', 'pcm_s16le', out], (e, so, se) => e ? rej(store.httpError(e.code === 'ENOENT' ? 500 : 400, e.code === 'ENOENT' ? 'Chưa cài FFmpeg.' : 'Không đọc được file âm thanh: ' + String(se).trim().split('\n').slice(-1)[0])) : res()));
+    const size = fs.statSync(out).size; if (size < 4800) throw store.httpError(400, 'File âm thanh quá ngắn hoặc im lặng');
+    const sec = (size - 44) / 48000;
+    return lines.mutate(projectId, lineId, l => {
+      l.versions = l.versions || [];
+      const v = l.versions.reduce((m, x) => Math.max(m, x.v), 0) + 1;
+      fs.mkdirSync(dir(projectId, 'audio_draft'), { recursive: true });
+      fs.copyFileSync(out, path.join(dir(projectId, 'audio_draft'), fname(l, v)));
+      l.versions.push({ v, file: fname(l, v), createdAt: new Date().toISOString(), source: 'recorded', originalName: path.basename(String(filename)).slice(0, 120), model: null, voiceId: l.voiceId, durationSec: sec, text: l.text });
+      l.currentVersion = v; l.audioStatus = 'chờ duyệt'; l.durationSec = sec; l.lastError = null;
+    });
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+}
+
+module.exports = { addRecording, preview, generateLine, approve, reject, audioFile, startJob, getJob, stopJob, activeJob, select, fname };

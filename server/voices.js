@@ -46,7 +46,7 @@ const DEFAULTS = [
 ];
 
 const file = () => path.join(DATA_DIR, 'voices', 'voices.json');
-const TYPES = ['builtin', 'designed', 'cloned'];
+const TYPES = ['builtin', 'designed', 'cloned', 'recorded'];   // recorded = dùng file thu âm của chính bạn, không gọi TTS
 const MODELS = ['flash', 'flash-lite'];
 
 function seed() {

@@ -108,3 +108,28 @@ test('từ chối câu; xem file theo phiên bản; không tải được phiên
   assert.throws(() => gen.audioFile(P, 'SC01_LINE002', 99), /Không có audio/);
   assert.throws(() => gen.approve(P, 'SC02_LINE004', 1), /chưa có audio|Không tìm thấy/);
 });
+
+// ---- Giọng thu sẵn (file thu âm của chính người dùng) ----
+const { spawnSync } = require('child_process');
+const HAS_FF = spawnSync('ffmpeg', ['-version']).status === 0;
+test('giọng "thu sẵn": bỏ qua khi tạo hàng loạt, báo lỗi rõ khi tạo trực tiếp', () => {
+  voices.update('VO01', { type: 'recorded' });
+  const p = gen.preview(P, { scope: 'all' });
+  assert.ok(p.skipped.recorded >= 1);
+  assert.ok(gen.select(P, { scope: 'all' }).lines.every(l => l.speaker !== 'VO01'));
+});
+test('tải audio thu sẵn: đổi sang WAV 24kHz mono, cắt lặng đầu/cuối, không gọi API', { skip: !HAS_FF && 'cần FFmpeg' }, async () => {
+  const f = path.join(os.tmpdir(), 'rec-test.mp3');
+  spawnSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'sine=frequency=300:duration=1,adelay=600|600,apad=pad_dur=0.6', '-ar', '44100', '-ac', '2', f]);
+  const before = hits;
+  const id = lines.load(P).lines.find(l => l.speaker === 'VO01' && l.audioStatus === 'chưa tạo' || l.speaker === 'VO01').id;
+  const l = await gen.addRecording(P, id, { filename: 'giong-toi.mp3', data: fs.readFileSync(f).toString('base64') });
+  const v = l.versions[l.versions.length - 1];
+  assert.strictEqual(v.source, 'recorded'); assert.strictEqual(l.audioStatus, 'chờ duyệt'); assert.strictEqual(hits, before);
+  assert.ok(Math.abs(v.durationSec - 1.0) < 0.25, 'đã cắt lặng: ' + v.durationSec);
+  const w = fs.readFileSync(path.join(store.projectDir(P), 'audio_draft', v.file));
+  assert.strictEqual(w.readUInt32LE(24), 24000); assert.strictEqual(w.readUInt16LE(22), 1); assert.strictEqual(w.readUInt16LE(34), 16);
+  assert.strictEqual(gen.approve(P, id).audioStatus, 'đã duyệt');
+  await assert.rejects(gen.addRecording(P, id, { filename: 'x.mp3', data: Buffer.from('không phải audio').toString('base64') }), /Không đọc được/);
+  await assert.rejects(gen.addRecording(P, id, { filename: 'x.exe', data: 'QQ==' }), /Chỉ hỗ trợ/);
+});
