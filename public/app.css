@@ -29,3 +29,5 @@ table{width:100%;border-collapse:collapse}td,th{padding:10px 8px;border-bottom:1
 #toast{position:fixed;bottom:20px;right:20px;background:var(--panel2);border:1px solid var(--line);padding:11px 16px;border-radius:10px;display:none;max-width:340px}
 #toast.bad{border-color:var(--bad)}#toast.ok{border-color:var(--ok)}
 code{background:var(--panel2);padding:1px 6px;border-radius:5px}
+.vgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:0 14px}

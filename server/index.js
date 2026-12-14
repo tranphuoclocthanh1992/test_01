@@ -5,6 +5,7 @@ const fs = require('fs');
 const { execFile } = require('child_process');
 const cfg = require('./config');
 const store = require('./store');
+const voices = require('./voices');
 
 const app = express();
 app.use(express.json({ limit: '5mb' }));
@@ -22,6 +23,12 @@ app.get('/api/projects/:id', wrap(req => ({ ...store.getProject(req.params.id), 
 app.patch('/api/projects/:id', wrap(req => store.updateProject(req.params.id, req.body || {})));
 app.put('/api/projects/:id/script', wrap(req => { store.saveScript(req.params.id, (req.body || {}).text || ''); return { ok: true }; }));
 app.delete('/api/projects/:id', wrap(req => { store.deleteProject(req.params.id); return { ok: true }; }));
+
+// ---- Thư viện giọng ----
+app.get('/api/voices', wrap(() => ({ voices: voices.list(), catalog: voices.BUILTIN_CATALOG })));
+app.get('/api/voices/:code', wrap(req => voices.get(req.params.code)));
+app.patch('/api/voices/:code', wrap(req => voices.update(req.params.code, req.body || {})));
+app.post('/api/voices/:code/reset', wrap(req => voices.reset(req.params.code)));
 
 // ---- Dashboard (Giai đoạn 1: số liệu thật từ ổ đĩa; các số liệu audio = 0 cho đến Giai đoạn 5) ----
 app.get('/api/dashboard', wrap(() => {

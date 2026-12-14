@@ -56,9 +56,51 @@ const views = {
     $('#ss').onclick = guard(async () => { await api(`/projects/${id}/script`, 'PUT', { text: $('#sc').value }); toast('Đã lưu kịch bản', 'ok'); });
   },
 
-  voices(v) {
-    v.innerHTML = `<h1>Thư viện giọng</h1><p class="sub">7 hồ sơ nhân vật cố định.</p>
-    <div class="phase">🔧 Sẽ được xây dựng ở <b>Giai đoạn 2</b>: 7 nhân vật (VO01, NU01, NAM01, NU02, NAM02, NU03, NAM03), voice ID cố định, đổi tên/giọng/mô tả, phân biệt giọng có sẵn – thiết kế – nhân bản.</div>`;
+  async voices(v) {
+    const { voices, catalog } = await api('/voices');
+    const TYPE = { builtin: 'Có sẵn', designed: 'Thiết kế', cloned: 'Nhân bản' };
+    const MODEL = { flash: 'Flash TTS (chất lượng)', 'flash-lite': 'Flash-Lite TTS (tiết kiệm)' };
+    const G = { M: 'Nam', F: 'Nữ' };
+    v.innerHTML = `<h1>Thư viện giọng</h1><p class="sub">7 hồ sơ nhân vật cố định. <b>Voice ID</b> là mã của ứng dụng và được giữ nguyên; <b>giọng nền</b> là giọng có sẵn của model gán cho nhân vật.</p>
+    <div class="vgrid">${voices.map(x => `<div class="card vcard" data-c="${x.code}">
+      <div class="row sp"><b>${x.code}</b><span class="tag ${x.type === 'cloned' ? 'warn' : ''}">${TYPE[x.type]}</span></div>
+      <h2 style="margin:6px 0 2px">${esc(x.name)}</h2><div class="sub" style="margin:0 0 8px;font-size:13px">${G[x.gender]} · giọng nền: <b>${esc(x.providerVoice)}</b></div>
+      <p style="font-size:13px;color:var(--mute);margin:0 0 10px">${esc(x.description)}</p>
+      <div style="font-size:12px;color:var(--mute)">Voice ID: <code>${esc(x.voiceId)}</code><br>Model mặc định: ${MODEL[x.defaultModel]}</div>
+      <div class="row" style="margin-top:12px"><button class="sec" data-edit="${x.code}">Chỉnh sửa</button>
+      <button class="sec" disabled title="Cần khóa API và tích hợp TTS (Giai đoạn 3)">▶ Nghe thử</button></div></div>`).join('')}</div>
+    <div id="vedit"></div>`;
+    v.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => edit(voices.find(x => x.code === b.dataset.edit)));
+
+    function edit(x) {
+      const box = $('#vedit');
+      box.innerHTML = `<div class="card" style="margin-top:18px"><h2>Chỉnh sửa ${x.code} – ${esc(x.name)}</h2>
+      <div class="two"><div><label>Tên nhân vật</label><input id="vn" value="${esc(x.name)}"></div>
+      <div><label>Giới tính</label><select id="vg">${['M', 'F'].map(g => `<option value="${g}" ${x.gender === g ? 'selected' : ''}>${G[g]}</option>`).join('')}</select></div>
+      <div><label>Loại giọng</label><select id="vt">${Object.entries(TYPE).map(([k, t]) => `<option value="${k}" ${x.type === k ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+      <div><label>Giọng nền (Gemini)</label><select id="vp">${catalog.map(c => `<option value="${c.name}" ${x.providerVoice === c.name ? 'selected' : ''}>${c.name} – ${G[c.gender]}, ${c.trait}</option>`).join('')}</select></div>
+      <div><label>Model mặc định</label><select id="vm">${Object.entries(MODEL).map(([k, t]) => `<option value="${k}" ${x.defaultModel === k ? 'selected' : ''}>${t}</option>`).join('')}</select></div></div>
+      <label>Mô tả</label><input id="vd" value="${esc(x.description)}">
+      <label>Chỉ dẫn tính cách (dùng làm chỉ dẫn diễn xuất, không bị đọc thành tiếng)</label><textarea id="vs" style="min-height:70px">${esc(x.persona)}</textarea>
+      <div id="vc" style="display:${x.type === 'cloned' ? 'block' : 'none'}"><div class="phase" style="margin-top:12px">⚠️ Giọng nhân bản chỉ dùng khi bạn có sự cho phép hợp lệ của chủ giọng. Gemini TTS có sẵn có thể không hỗ trợ nhân bản; việc tạo audio sẽ được kiểm tra ở Giai đoạn 3.
+        <label>Chủ sở hữu giọng</label><input id="co" value="${esc(x.consent?.owner || '')}">
+        <label>Ghi chú về sự cho phép</label><input id="cn" value="${esc(x.consent?.note || '')}">
+        <label style="color:var(--text)"><input type="checkbox" id="cc" style="width:auto" ${x.consent?.confirmed ? 'checked' : ''}> Tôi xác nhận đã được chủ giọng cho phép sử dụng</label></div></div>
+      <div class="row" style="margin-top:14px"><button id="vsave">Lưu</button><button class="sec" id="vreset">Khôi phục hồ sơ mẫu</button>
+        <button class="sec" id="vrot">Đổi voice ID…</button><button class="sec" id="vclose">Đóng</button></div>
+      <h2 style="margin-top:20px">Lịch sử thay đổi</h2><div style="font-size:13px;color:var(--mute)">${[...x.history].reverse().map(h => `${new Date(h.at).toLocaleString('vi-VN')} – ${esc(h.change)}`).join('<br>')}</div></div>`;
+      box.scrollIntoView({ behavior: 'smooth' });
+      $('#vt').onchange = e => ($('#vc').style.display = e.target.value === 'cloned' ? 'block' : 'none');
+      const save = patch => guard(async () => { await api('/voices/' + x.code, 'PATCH', patch); toast('Đã lưu', 'ok'); render(); });
+      $('#vsave').onclick = () => {
+        const patch = { name: $('#vn').value, gender: $('#vg').value, type: $('#vt').value, providerVoice: $('#vp').value, defaultModel: $('#vm').value, description: $('#vd').value, persona: $('#vs').value };
+        if (patch.type === 'cloned') patch.consent = { confirmed: $('#cc').checked, owner: $('#co').value, note: $('#cn').value };
+        save(patch)();
+      };
+      $('#vreset').onclick = guard(async () => { if (!confirm('Khôi phục ' + x.code + ' về hồ sơ mẫu? Voice ID được giữ nguyên.')) return; await api(`/voices/${x.code}/reset`, 'POST'); toast('Đã khôi phục', 'ok'); render(); });
+      $('#vrot').onclick = () => { if (confirm('Voice ID hiện tại sẽ bị thay bằng mã mới. Chỉ làm khi thật sự cần. Tiếp tục?')) save({ rotateVoiceId: true })(); };
+      $('#vclose').onclick = () => (box.innerHTML = '');
+    }
   },
 
   studio(v) {
