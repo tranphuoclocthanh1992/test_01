@@ -1,0 +1,106 @@
+'use strict';
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtDur = s => { s = Math.round(s); return `${Math.floor(s / 60)} phút ${s % 60} giây`; };
+
+async function api(path, method = 'GET', body) {
+  const r = await fetch('/api' + path, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'Lỗi không xác định');
+  return j;
+}
+function toast(msg, kind = '') {
+  const t = $('#toast'); t.textContent = msg; t.className = kind; t.style.display = 'block';
+  clearTimeout(toast.t); toast.t = setTimeout(() => (t.style.display = 'none'), 3500);
+}
+const guard = fn => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message, 'bad'); } };
+
+const views = {
+  async dashboard(v) {
+    const d = await api('/dashboard');
+    v.innerHTML = `<h1>Tổng quan</h1><p class="sub">Tình hình sản xuất của bạn.</p>
+    <div class="grid">
+      ${[['Tổng số dự án', d.projectCount], ['Tổng thời lượng audio', fmtDur(d.totalAudioSeconds)], ['Số câu đã tạo', d.linesGenerated],
+         ['Số câu chờ duyệt', d.linesPendingReview], ['Chi phí ước tính', '$' + d.estimatedCostUsd.toFixed(2)], ['Lượt gọi API', d.apiCalls]]
+        .map(([k, val]) => `<div class="card stat"><span>${k}</span><b>${esc(val)}</b></div>`).join('')}
+    </div>
+    <div class="card"><h2>Tiến độ dự án</h2>
+    ${d.projects.length ? d.projects.map(p => `<div class="row sp" style="margin-bottom:10px"><span style="width:240px">${esc(p.name)}</span><div class="bar" style="flex:1"><i style="width:0%"></i></div><span class="tag">0%</span></div>`).join('')
+      : '<div class="empty">Chưa có dự án. Vào mục <a href="#/projects">Dự án</a> để tạo dự án đầu tiên.</div>'}</div>`;
+  },
+
+  async projects(v) {
+    const list = await api('/projects');
+    v.innerHTML = `<h1>Dự án</h1><p class="sub">Mỗi dự án là một video. Dán kịch bản vào để bắt đầu.</p>
+    <div class="card" style="margin-bottom:18px"><h2>Tạo dự án mới</h2>
+      <label>Tên dự án / video</label><input id="pn" placeholder="Ví dụ: Mười năm chờ đợi">
+      <label>Ghi chú (tùy chọn)</label><input id="pd">
+      <div style="margin-top:12px"><button id="pc">Tạo dự án</button></div></div>
+    <div class="card"><h2>Danh sách dự án</h2>
+    ${list.length ? `<table><tr><th>Mã</th><th>Tên</th><th>Cập nhật</th><th></th></tr>${list.map(p => `<tr><td>${p.id}</td><td>${esc(p.name)}</td>
+      <td>${new Date(p.updatedAt).toLocaleString('vi-VN')}</td><td class="row"><button class="sec" data-open="${p.id}">Mở</button><button class="danger" data-del="${p.id}">Xóa</button></td></tr>`).join('')}</table>`
+      : '<div class="empty">Chưa có dự án nào.</div>'}</div>`;
+    $('#pc').onclick = guard(async () => { const p = await api('/projects', 'POST', { name: $('#pn').value, description: $('#pd').value }); toast('Đã tạo ' + p.id, 'ok'); location.hash = '#/project/' + p.id; });
+    v.querySelectorAll('[data-open]').forEach(b => b.onclick = () => (location.hash = '#/project/' + b.dataset.open));
+    v.querySelectorAll('[data-del]').forEach(b => b.onclick = guard(async () => {
+      if (!confirm('Xóa vĩnh viễn dự án ' + b.dataset.del + ' cùng toàn bộ audio của nó?')) return;
+      await api('/projects/' + b.dataset.del, 'DELETE'); render();
+    }));
+  },
+
+  async project(v, id) {
+    const p = await api('/projects/' + id);
+    v.innerHTML = `<h1>${esc(p.name)}</h1><p class="sub">${p.id} · Dán kịch bản gốc tại đây. Việc tự động tách cảnh/câu thoại sẽ có ở Giai đoạn 4.</p>
+    <div class="card"><label>Kịch bản (giữ nguyên nội dung, không bị sửa)</label><textarea id="sc" placeholder="Dán kịch bản tiếng Việt vào đây…">${esc(p.script)}</textarea>
+    <div class="row" style="margin-top:12px"><button id="ss">Lưu kịch bản</button><button class="sec" onclick="location.hash='#/projects'">← Danh sách dự án</button></div></div>`;
+    $('#ss').onclick = guard(async () => { await api(`/projects/${id}/script`, 'PUT', { text: $('#sc').value }); toast('Đã lưu kịch bản', 'ok'); });
+  },
+
+  voices(v) {
+    v.innerHTML = `<h1>Thư viện giọng</h1><p class="sub">7 hồ sơ nhân vật cố định.</p>
+    <div class="phase">🔧 Sẽ được xây dựng ở <b>Giai đoạn 2</b>: 7 nhân vật (VO01, NU01, NAM01, NU02, NAM02, NU03, NAM03), voice ID cố định, đổi tên/giọng/mô tả, phân biệt giọng có sẵn – thiết kế – nhân bản.</div>`;
+  },
+
+  studio(v) {
+    v.innerHTML = `<h1>Studio</h1><p class="sub">Nghe, chỉnh, duyệt từng câu thoại.</p>
+    <div class="studio"><div class="card list"><h2>Danh sách câu</h2><div class="empty">Chưa có câu thoại.<br>Cần Giai đoạn 4 (phân tích kịch bản).</div></div>
+    <div class="card"><h2>Nội dung & diễn xuất</h2><div class="phase">Khu vực chỉnh cảm xúc, giọng, model và trình phát audio sẽ hoạt động ở <b>Giai đoạn 5</b>, sau khi tích hợp TTS (Giai đoạn 3).</div></div></div>`;
+  },
+
+  export(v) {
+    v.innerHTML = `<h1>Xuất file</h1><p class="sub">Xuất từng cảnh hoặc audio hoàn chỉnh (WAV/MP3).</p>
+    <div class="phase">🔧 Sẽ được xây dựng ở <b>Giai đoạn 6</b> bằng FFmpeg: ghép theo thứ tự, khoảng nghỉ, chuẩn hóa âm lượng, fade, nhạc nền tùy chọn.</div>`;
+  },
+
+  async settings(v) {
+    const [s, sys] = await Promise.all([api('/settings'), api('/system')]);
+    v.innerHTML = `<h1>Cài đặt</h1><p class="sub">Kết nối Gemini TTS và bảo vệ chi phí.</p>
+    <div class="card" style="margin-bottom:18px"><h2>Khóa API Gemini ${s.apiKeyConfigured ? '<span class="tag ok">Đã cấu hình</span>' : '<span class="tag bad">Chưa có</span>'}</h2>
+      <p class="sub" style="margin-bottom:6px">Khóa được lưu trong file <code>.env</code> trên máy bạn và chỉ backend sử dụng; trình duyệt không bao giờ nhận lại khóa.
+      Lấy khóa tại <b>aistudio.google.com/apikey</b>.</p>
+      <input id="ak" type="password" placeholder="Dán khóa API vào đây" autocomplete="off">
+      <div class="row" style="margin-top:12px"><button id="aks">Lưu khóa</button>${s.apiKeyConfigured ? '<button class="sec" id="akd">Xóa khóa</button>' : ''}</div>
+      <p class="sub" style="margin:12px 0 0">Kiểm tra quyền truy cập model "gemini-3.8-flash-tts" và "gemini-3.8-flash-lite-tts" sẽ có ở Giai đoạn 3.</p></div>
+    <div class="card" style="margin-bottom:18px"><h2>Bảo vệ chi phí</h2>
+      <label>Giới hạn số câu mỗi lần tạo hàng loạt</label><input id="ml" type="number" min="1" max="500" value="${s.maxLinesPerBatch}">
+      <label>Ngưỡng cảnh báo chi phí (USD)</label><input id="bl" type="number" min="0" step="1" value="${s.budgetLimitUsd}">
+      <label>Chế độ chọn model mặc định</label><select id="mm">${[['auto', 'Tự động theo loại câu'], ['quality', 'Chất lượng (Flash TTS)'], ['economy', 'Tiết kiệm (Flash-Lite TTS)']].map(([k, t]) => `<option value="${k}" ${s.defaultModelMode === k ? 'selected' : ''}>${t}</option>`).join('')}</select>
+      <div style="margin-top:12px"><button id="ps">Lưu cài đặt</button></div></div>
+    <div class="card"><h2>Hệ thống</h2><table>
+      <tr><td>Node.js</td><td>${esc(sys.node)}</td></tr><tr><td>FFmpeg</td><td>${sys.ffmpeg ? esc(sys.ffmpeg) : '<span class="tag bad">Chưa cài – cần cho Giai đoạn 6</span>'}</td></tr>
+      <tr><td>Thư mục dữ liệu</td><td><code>${esc(sys.dataDir)}</code></td></tr></table></div>`;
+    $('#aks').onclick = guard(async () => { await api('/settings/api-key', 'PUT', { key: $('#ak').value }); toast('Đã lưu khóa API', 'ok'); render(); });
+    const d = $('#akd'); if (d) d.onclick = guard(async () => { await api('/settings/api-key', 'DELETE'); toast('Đã xóa khóa'); render(); });
+    $('#ps').onclick = guard(async () => { await api('/settings', 'PUT', { maxLinesPerBatch: $('#ml').value, budgetLimitUsd: $('#bl').value, defaultModelMode: $('#mm').value }); toast('Đã lưu cài đặt', 'ok'); });
+  },
+};
+
+async function render() {
+  const [route, arg] = (location.hash.replace(/^#\//, '') || 'dashboard').split('/');
+  document.querySelectorAll('#nav a').forEach(a => a.classList.toggle('active', a.dataset.r === route || (route === 'project' && a.dataset.r === 'projects')));
+  const v = $('#view');
+  try { await (views[route] || views.dashboard)(v, arg); } catch (e) { v.innerHTML = `<div class="card"><span class="tag bad">Lỗi</span> ${esc(e.message)}</div>`; }
+}
+addEventListener('hashchange', render);
+render();
+api('/system').then(s => { $('#sysinfo').innerHTML = `FFmpeg: ${s.ffmpeg ? '✅' : '❌'}<br>Khóa API: ${s.apiKeyConfigured ? '✅' : '⚠️ chưa cấu hình'}`; });

@@ -1,0 +1,10 @@
+{
+  "name": "voice-studio",
+  "version": "0.1.0",
+  "private": true,
+  "description": "VOICE STUDIO – Xưởng giọng đọc tiếng Việt cho video drama",
+  "main": "server/index.js",
+  "scripts": { "start": "node server/index.js", "test": "node --test server/test" },
+  "engines": { "node": ">=18" },
+  "dependencies": { "express": "^4.21.2" }
+}
