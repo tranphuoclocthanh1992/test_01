@@ -64,7 +64,8 @@ app.get('/api/settings', wrap(() => ({ ...store.getSettings(), apiKeyConfigured:
 app.put('/api/settings', wrap(req => ({ ...store.saveSettings(req.body || {}), apiKeyConfigured: !!process.env.GEMINI_API_KEY })));
 app.put('/api/settings/api-key', wrap(req => {
   const key = String((req.body || {}).key || '').trim();
-  if (!/^[A-Za-z0-9_.~+\/=\-]{20,400}$/.test(key)) throw store.httpError(400, 'Khóa API có định dạng không hợp lệ');
+  if (key.length < 10 || key.length > 500) throw store.httpError(400, `Khóa API có độ dài bất thường (${key.length} ký tự). Hãy copy lại toàn bộ khóa.`);
+  if (/[\s"'`<>]/.test(key)) throw store.httpError(400, 'Khóa API chứa khoảng trắng hoặc dấu ngoặc/nháy. Hãy copy lại đúng chuỗi khóa, không kèm ký tự thừa.');
   cfg.setEnvVar('GEMINI_API_KEY', key);
   return { apiKeyConfigured: true };
 }));
