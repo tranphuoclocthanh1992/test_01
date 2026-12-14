@@ -6,7 +6,7 @@ const crypto = require('crypto');
 const { DATA_DIR } = require('./config');
 const store = require('./store');
 const usage = require('./usage');
-const { pcmToWav } = require('./wav');
+const { pcmToWav, trimTailArtifact, fadeOut } = require('./wav');
 
 const base = () => process.env.GEMINI_API_BASE || 'https://generativelanguage.googleapis.com/v1beta';
 const cacheDir = () => path.join(DATA_DIR, 'settings', 'cache');
@@ -97,7 +97,7 @@ function buildPrompt(text, direction) {
 }
 
 function cacheKey(p) {
-  return crypto.createHash('sha256').update(JSON.stringify([p.modelKey, modelId(p.modelKey), p.providerVoice, p.text, p.direction || ''])).digest('hex').slice(0, 32);
+  return crypto.createHash('sha256').update(JSON.stringify([2 /* phiên bản xử lý audio */, p.modelKey, modelId(p.modelKey), p.providerVoice, p.text, p.direction || ''])).digest('hex').slice(0, 32);
 }
 const cachePath = key => path.join(cacheDir(), key + '.wav');
 
@@ -127,14 +127,16 @@ async function synthesize({ text, modelKey, providerVoice, direction }) {
     throw err(502, 'Gemini không trả về audio' + (j.candidates?.[0]?.finishReason ? ` (lý do: ${j.candidates[0].finishReason})` : '') + '.');
   }
   const rate = +((part.inlineData.mimeType || '').match(/rate=(\d+)/) || [])[1] || 24000;
-  const pcm = Buffer.from(part.inlineData.data, 'base64');
+  const raw = Buffer.from(part.inlineData.data, 'base64');
+  const { pcm: trimmed, trimmedMs } = trimTailArtifact(raw, rate);
+  const pcm = fadeOut(trimmed, rate);
   const durationSec = pcm.length / (rate * 2);
   const um = j.usageMetadata || {};
   const inputTokens = um.promptTokenCount ?? Math.ceil(text.length / 3);
   const outputTokens = um.candidatesTokenCount ?? Math.round(durationSec * 25);   // ~25 token/giây audio nếu API không trả
   fs.writeFileSync(cachePath(key), pcmToWav(pcm, rate));
   usage.record({ kind: 'call', model: id, modelKey, inputTokens, outputTokens, audioSeconds: durationSec, tokensFromApi: um.promptTokenCount !== undefined });
-  return { key, file: cachePath(key), cached: false, durationSec, usage: { inputTokens, outputTokens } };
+  return { key, file: cachePath(key), cached: false, durationSec, trimmedMs, usage: { inputTokens, outputTokens } };
 }
 
 // Ước tính trước khi gọi (chưa gọi API)

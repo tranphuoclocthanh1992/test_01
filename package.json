@@ -4,7 +4,15 @@
   "private": true,
   "description": "VOICE STUDIO – Xưởng giọng đọc tiếng Việt cho video drama",
   "main": "server/index.js",
-  "scripts": { "start": "node server/index.js", "test": "node --test server/test/*.test.js" },
-  "engines": { "node": ">=18" },
-  "dependencies": { "express": "^4.21.2" }
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node --test server/test/*.test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "mammoth": "^1.13.1"
+  }
 }
