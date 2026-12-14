@@ -25,7 +25,7 @@ const views = {
         .map(([k, val]) => `<div class="card stat"><span>${k}</span><b>${esc(val)}</b></div>`).join('')}
     </div>
     <div class="card"><h2>Tiến độ dự án</h2>
-    ${d.projects.length ? d.projects.map(p => `<div class="row sp" style="margin-bottom:10px"><span style="width:240px">${esc(p.name)}</span><div class="bar" style="flex:1"><i style="width:0%"></i></div><span class="tag">0%</span></div>`).join('')
+    ${d.projects.length ? d.projects.map(p => `<div class="row sp" style="margin-bottom:10px"><span style="width:240px">${esc(p.name)}</span><div class="bar" style="flex:1"><i style="width:${p.progress}%"></i></div><span class="tag">${p.approved}/${p.lineCount} câu · ${p.progress}%</span></div>`).join('')
       : '<div class="empty">Chưa có dự án. Vào mục <a href="#/projects">Dự án</a> để tạo dự án đầu tiên.</div>'}</div>`;
   },
 
@@ -98,7 +98,7 @@ const views = {
           <td><select data-f="intensity">${[1, 2, 3, 4, 5].map(n => `<option ${n === l.intensity ? 'selected' : ''}>${n}</option>`).join('')}</select></td>
           <td><select data-f="model"><option value="flash" ${l.model === 'flash' ? 'selected' : ''}>Flash</option><option value="flash-lite" ${l.model === 'flash-lite' ? 'selected' : ''}>Flash-Lite</option></select></td>
           <td style="font-size:12px;color:var(--mute);white-space:nowrap">×${l.speed} · ${l.pauseAfterMs}ms</td></tr>`).join('')}</table></div>`).join('')}
-      <p class="sub">Việc tạo audio, nghe thử và duyệt từng câu sẽ có ở Giai đoạn 5.</p>`;
+      <div class="row"><button onclick="location.hash='#/studio/${id}'">🎚 Mở Studio để tạo và duyệt audio →</button></div>`;
       res.querySelectorAll('[data-f]').forEach(el => el.onchange = guard(async () => {
         const tr = el.closest('tr'); const val = el.value;
         try { await api(`/projects/${id}/lines/${tr.dataset.l}`, 'PATCH', { [el.dataset.f]: val }); toast('Đã cập nhật', 'ok'); L = await api(`/projects/${id}/lines`); show(); }
@@ -165,10 +165,110 @@ const views = {
     }
   },
 
-  studio(v) {
-    v.innerHTML = `<h1>Studio</h1><p class="sub">Nghe, chỉnh, duyệt từng câu thoại.</p>
-    <div class="studio"><div class="card list"><h2>Danh sách câu</h2><div class="empty">Chưa có câu thoại.<br>Cần Giai đoạn 4 (phân tích kịch bản).</div></div>
-    <div class="card"><h2>Nội dung & diễn xuất</h2><div class="phase">Khu vực chỉnh cảm xúc, giọng, model và trình phát audio sẽ hoạt động ở <b>Giai đoạn 5</b>, sau khi tích hợp TTS (Giai đoạn 3).</div></div></div>`;
+  async studio(v, pid) {
+    const projects = await api('/projects');
+    if (!projects.length) { v.innerHTML = `<h1>Studio</h1><div class="phase">Chưa có dự án. Hãy <a href="#/projects">tạo dự án</a> và phân tích kịch bản trước.</div>`; return; }
+    pid = pid || localStorage.vsProject; if (!projects.some(p => p.id === pid)) pid = projects[0].id; localStorage.vsProject = pid;
+    let L = await api(`/projects/${pid}/lines`), vl = (await api('/voices')).voices, sel = localStorage.vsLine, dirty = false, pollT = null;
+    const ST = { 'chưa tạo': '', 'đang tạo': 'warn', 'chờ duyệt': 'warn', 'đã duyệt': 'ok', 'bị từ chối': 'bad', 'lỗi': 'bad' };
+    const lineBy = id => L.lines.find(l => l.id === id);
+    if (!lineBy(sel)) sel = L.lines[0] && L.lines[0].id;
+    v.innerHTML = `<div class="row sp"><div><h1>Studio</h1></div><div class="row"><label style="margin:0">Dự án</label><select id="sp" style="width:260px">${projects.map(p => `<option value="${p.id}" ${p.id === pid ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div></div>
+    <div id="bar" class="card" style="margin-bottom:12px"></div>
+    ${L.lines.length ? `<div class="studio2"><div class="card list2" id="ll"></div><div><div class="card" id="ed"></div><div class="card player" id="pl"></div></div></div>`
+      : `<div class="phase">Dự án này chưa có câu thoại. Vào <a href="#/project/${pid}">trang dự án</a> để phân tích kịch bản.</div>`}
+    <div id="modal"></div>`;
+    $('#sp').onchange = e => (location.hash = '#/studio/' + e.target.value);
+    if (!L.lines.length) return;
+
+    const reload = async keep => { L = await api(`/projects/${pid}/lines`); dirty = false; drawList(); drawEditor(); drawPlayer(); drawBar(); };
+    const modal = (html, onOk, okText = 'Xác nhận tạo', onCancel) => new Promise(res => {
+      $('#modal').innerHTML = `<div class="ov"><div class="dlg card">${html}<div class="row" style="margin-top:16px;justify-content:flex-end"><button class="sec" id="mc">Hủy</button>${onOk ? `<button id="mo">${okText}</button>` : ''}</div></div></div>`;
+      const close = () => ($('#modal').innerHTML = '');
+      $('#mc').onclick = () => { close(); res(false); };
+      if (onOk) $('#mo').onclick = guard(async () => { await onOk(); close(); res(true); });
+    });
+    const money = x => '$' + x.toFixed(3);
+    // Hộp xác nhận chi phí trước khi gọi API
+    async function confirmGen(opts, title) {
+      const pv = await api(`/projects/${pid}/generate/preview`, 'POST', opts);
+      if (!pv.count) { toast(`Không có câu nào cần tạo (đã duyệt: ${pv.skipped.approved}, chờ duyệt: ${pv.skipped.pending})`); return false; }
+      const blocked = pv.overLimit || pv.errors.length;
+      const html = `<h2>${title}</h2><table>
+        <tr><td>Số câu sẽ tạo</td><td><b>${pv.count}</b></td></tr><tr><td>Số lượt gọi API</td><td><b>${pv.apiCalls}</b> (${pv.cached} câu lấy từ bộ nhớ đệm, miễn phí)</td></tr>
+        <tr><td>Bỏ qua (giữ nguyên)</td><td>${pv.skipped.approved} đã duyệt · ${pv.skipped.pending} chờ duyệt</td></tr>
+        <tr><td>Thời lượng ước tính</td><td>${fmtDur(pv.estimate.approxSeconds)}</td></tr><tr><td>Chi phí ước tính</td><td><b>${money(pv.estimate.costUsd)}</b> (giá tham khảo, có thể lệch)</td></tr></table>
+        ${pv.overLimit ? `<p class="tag bad">Vượt giới hạn ${pv.maxLinesPerBatch} câu mỗi lần. Hãy tạo theo cảnh, hoặc tăng giới hạn trong Cài đặt.</p>` : ''}
+        ${pv.errors.length ? `<p class="tag bad">${esc(pv.errors[0])}</p>` : ''}
+        ${pv.overBudget ? `<p class="tag warn">Chi phí vượt ngưỡng cảnh báo $${pv.budgetLimitUsd}.</p>` : ''}
+        <p class="sub" style="font-size:13px;margin:10px 0 0">Nếu gặp lỗi, tiến trình sẽ dừng ngay, không tự gọi lại liên tục.</p>`;
+      return modal(html, blocked ? null : async () => {
+        if (opts.scope === 'line') { const b = $('#mo'); b.disabled = true; b.textContent = '⏳ Đang tạo…'; await api(`/projects/${pid}/lines/${opts.lineId}/generate`, 'POST', { confirm: true, fresh: !!opts.fresh, allowApproved: !!opts.force }); await reload(); toast('Đã tạo audio', 'ok'); }
+        else { const j = await api(`/projects/${pid}/generate/start`, 'POST', { ...opts, confirm: true }); poll(j.id); }
+      });
+    }
+    function poll(id) {
+      clearInterval(pollT);
+      const tick = guard(async () => {
+        const j = await api('/jobs/' + id); drawBar(j);
+        if (j.status !== 'running') { clearInterval(pollT); await reload(); toast(j.status === 'done' ? `Hoàn tất ${j.done} câu` : j.status === 'stopped' ? `Đã dừng sau ${j.done} câu` : 'Dừng do lỗi: ' + j.error, j.status === 'done' ? 'ok' : 'bad'); }
+        else if (j.done !== poll.last) { poll.last = j.done; L = await api(`/projects/${pid}/lines`); drawList(); }
+      });
+      pollT = setInterval(tick, 1500); tick();
+    }
+    function drawBar(j) {
+      const cur = lineBy(sel), scene = cur && cur.scene;
+      if (j && j.status === 'running') {
+        $('#bar').innerHTML = `<div class="row sp"><span>⏳ Đang tạo ${j.done}/${j.total} câu${j.current ? ' (' + j.current + ')' : ''}${j.stopRequested ? ' – đang dừng…' : ''}</span><button class="danger" id="stop" ${j.stopRequested ? 'disabled' : ''}>⏹ Dừng</button></div><div class="bar" style="margin-top:8px"><i style="width:${Math.round(j.done / j.total * 100)}%"></i></div>`;
+        $('#stop').onclick = guard(async () => { await api('/jobs/' + j.id + '/stop', 'POST'); });
+        return;
+      }
+      const c = k => L.lines.filter(l => l.audioStatus === k).length;
+      $('#bar').innerHTML = `<div class="row sp"><div class="row"><button class="sec" id="b1">🧪 Tạo thử 1 câu</button><button class="sec" id="b2">🎬 Tạo cả cảnh ${scene || ''}</button><button class="sec" id="b3">📚 Tạo toàn bộ</button></div>
+        <span style="font-size:13px;color:var(--mute)">${c('đã duyệt')} đã duyệt · ${c('chờ duyệt')} chờ duyệt · ${c('chưa tạo')} chưa tạo · ${c('bị từ chối') + c('lỗi')} cần tạo lại</span></div>`;
+      $('#b1').onclick = guard(() => confirmGen({ scope: 'all', limit: 1 }, 'Tạo thử 1 câu đầu tiên chưa có audio'));
+      $('#b2').onclick = guard(() => confirmGen({ scope: 'scene', sceneId: scene }, 'Tạo audio cho cảnh ' + scene));
+      $('#b3').onclick = guard(() => confirmGen({ scope: 'all' }, 'Tạo audio toàn bộ kịch bản'));
+    }
+    function drawList() {
+      $('#ll').innerHTML = L.scenes.map(sc => `<div class="sc">${sc.id}${sc.title ? ' · ' + esc(sc.title) : ''}</div>` + L.lines.filter(l => l.scene === sc.id).map(l =>
+        `<div class="li ${l.id === sel ? 'on' : ''}" data-id="${l.id}"><span class="dot ${ST[l.audioStatus]}" title="${l.audioStatus}"></span><b>${l.speaker}</b> <span>${esc(l.text.slice(0, 60))}${l.text.length > 60 ? '…' : ''}</span></div>`).join('')).join('');
+      document.querySelectorAll('.li').forEach(el => el.onclick = async () => { if (dirty && !confirm('Bạn có chỉnh sửa chưa lưu. Bỏ qua?')) return; sel = localStorage.vsLine = el.dataset.id; dirty = false; drawList(); drawEditor(); drawPlayer(); drawBar(); });
+    }
+    function drawEditor() {
+      const l = lineBy(sel); if (!l) return;
+      const n = (id, lbl, val, min, max, step) => `<div><label>${lbl}</label><input id="${id}" type="number" min="${min}" max="${max}" step="${step}" value="${val}"></div>`;
+      $('#ed').innerHTML = `<div class="row sp"><h2 style="margin:0">${l.id} <span class="tag ${ST[l.audioStatus]}">${l.audioStatus}</span>${l.approvedStale ? ' <span class="tag warn">bản đã duyệt cũ, nội dung đã đổi</span>' : ''}</h2><span class="sub" style="margin:0;font-size:13px">${l.speaker} · ${l.durationSec ? l.durationSec.toFixed(1) + ' giây' : 'chưa có audio'}</span></div>
+        ${l.lastError ? `<p class="tag bad" style="margin:8px 0">${esc(l.lastError)}</p>` : ''}
+        <label>Nội dung (${l.text.length} ký tự)</label><textarea id="et" style="min-height:90px">${esc(l.text)}</textarea>
+        <div class="two"><div><label>Nhân vật / giọng</label><select id="es">${vl.map(x => `<option value="${x.code}" ${x.code === l.speaker ? 'selected' : ''}>${x.code} – ${esc(x.name)}</option>`).join('')}</select></div>
+          <div><label>Cảm xúc</label><select id="ee">${L.emotions.map(x => `<option ${x === l.emotion ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
+          <div><label>Model</label><select id="em"><option value="flash" ${l.model === 'flash' ? 'selected' : ''}>Flash TTS (chất lượng)</option><option value="flash-lite" ${l.model === 'flash-lite' ? 'selected' : ''}>Flash-Lite TTS (tiết kiệm)</option></select></div>
+          ${n('ei', 'Cường độ cảm xúc (1–5)', l.intensity, 1, 5, 1)}${n('esp', 'Tốc độ đọc (0.7–1.3)', l.speed, 0.7, 1.3, 0.01)}${n('epi', 'Cao độ (-2 thấp … +2 cao)', l.pitch, -2, 2, 1)}
+          ${n('eb', 'Nghỉ trước (ms)', l.pauseBeforeMs, 0, 5000, 50)}${n('ea', 'Nghỉ sau (ms)', l.pauseAfterMs, 0, 5000, 50)}</div>
+        <p style="font-size:13px;color:var(--mute);margin:10px 0 0">Chỉ dẫn diễn xuất gửi kèm: <code>${l.direction ? esc(l.direction) : '(đọc bình thường, không gửi chỉ dẫn)'}</code></p>
+        <div class="row" style="margin-top:14px"><button class="sec" id="esv">💾 Lưu chỉnh sửa</button>
+          <button id="eg">${(l.versions || []).length ? '🔁 Tạo lại' : '🎙 Tạo audio'}</button><button id="eap" style="background:var(--ok)" ${(l.versions || []).length ? '' : 'disabled'}>✅ Duyệt</button><button class="danger" id="erj" ${(l.versions || []).length ? '' : 'disabled'}>❌ Từ chối</button></div>`;
+      $('#ed').querySelectorAll('input,textarea,select').forEach(e => (e.oninput = () => (dirty = true)));
+      const patch = () => ({ text: $('#et').value, speaker: $('#es').value, emotion: $('#ee').value, model: $('#em').value, intensity: $('#ei').value, speed: $('#esp').value, pitch: $('#epi').value, pauseBeforeMs: $('#eb').value, pauseAfterMs: $('#ea').value });
+      const saveEd = async () => { if (!dirty) return; await api(`/projects/${pid}/lines/${l.id}`, 'PATCH', patch()); dirty = false; await reload(); };
+      $('#esv').onclick = guard(async () => { dirty = true; await saveEd(); toast('Đã lưu', 'ok'); });
+      $('#eg').onclick = guard(async () => { await saveEd(); const cur = lineBy(sel); const regen = (cur.versions || []).length > 0;
+        await confirmGen({ scope: 'line', lineId: sel, fresh: regen, force: cur.audioStatus === 'đã duyệt' || cur.audioStatus === 'chờ duyệt' }, regen ? 'Tạo lại câu ' + sel + ' (phiên bản mới, giữ các bản cũ)' : 'Tạo audio câu ' + sel); });
+      $('#eap').onclick = guard(async () => { const ver = +($('#vsel') || {}).value || undefined; await api(`/projects/${pid}/lines/${l.id}/approve`, 'POST', { version: ver }); toast('Đã duyệt', 'ok'); await reload(); });
+      $('#erj').onclick = guard(async () => { await api(`/projects/${pid}/lines/${l.id}/reject`, 'POST'); toast('Đã từ chối'); await reload(); });
+    }
+    function drawPlayer() {
+      const l = lineBy(sel), vs = (l && l.versions) || [];
+      if (!vs.length) { $('#pl').innerHTML = `<span class="sub" style="margin:0">Chưa có audio cho câu này. Bấm <b>Tạo audio</b> (sẽ hiện chi phí để bạn xác nhận).</span>`; return; }
+      const cur = l.currentVersion || vs[vs.length - 1].v;
+      $('#pl').innerHTML = `<div class="row"><label style="margin:0">Phiên bản</label><select id="vsel" style="width:auto">${vs.map(x => `<option value="${x.v}" ${x.v === cur ? 'selected' : ''}>v${x.v} · ${x.durationSec.toFixed(1)}s · ${x.model === 'flash' ? 'Flash' : 'Flash-Lite'}${l.approvedVersion === x.v ? ' ✅ đã duyệt' : ''}</option>`).join('')}</select>
+        <audio id="au" controls style="flex:1;min-width:260px" src="/api/projects/${pid}/audio/${l.id}/${cur}"></audio></div>`;
+      $('#vsel').onchange = e => { $('#au').src = `/api/projects/${pid}/audio/${l.id}/${e.target.value}`; $('#au').play(); };
+    }
+    drawList(); drawEditor(); drawPlayer(); drawBar();
+    api('/jobs/active').then(j => { if (j.id && j.projectId === pid) poll(j.id); });
+    v._cleanup = () => clearInterval(pollT);
   },
 
   export(v) {
@@ -227,7 +327,7 @@ const views = {
 async function render() {
   const [route, arg] = (location.hash.replace(/^#\//, '') || 'dashboard').split('/');
   document.querySelectorAll('#nav a').forEach(a => a.classList.toggle('active', a.dataset.r === route || (route === 'project' && a.dataset.r === 'projects')));
-  const v = $('#view');
+  const v = $('#view'); if (v._cleanup) { v._cleanup(); v._cleanup = null; }
   try { await (views[route] || views.dashboard)(v, arg); } catch (e) { v.innerHTML = `<div class="card"><span class="tag bad">Lỗi</span> ${esc(e.message)}</div>`; }
 }
 addEventListener('hashchange', render);

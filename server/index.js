@@ -9,6 +9,7 @@ const voices = require('./voices');
 const tts = require('./tts');
 const usage = require('./usage');
 const lines = require('./lines');
+const gen = require('./generate');
 
 const app = express();
 app.use(express.json({ limit: '25mb' }));
@@ -40,6 +41,25 @@ app.post('/api/projects/:id/parse', wrap(req => lines.parseProject(req.params.id
 app.get('/api/projects/:id/lines', wrap(req => lines.get(req.params.id)));
 app.patch('/api/projects/:id/lines/:lineId', wrap(req => lines.patchLine(req.params.id, req.params.lineId, req.body || {})));
 
+// ---- Tạo audio / duyệt ----
+const P = '/api/projects/:id';
+app.post(P + '/generate/preview', wrap(req => gen.preview(req.params.id, req.body || {})));
+app.post(P + '/generate/start', wrap(req => gen.startJob(req.params.id, req.body || {})));
+app.get('/api/jobs/active', wrap(() => gen.activeJob() || {}));
+app.get('/api/jobs/:job', wrap(req => gen.getJob(req.params.job)));
+app.post('/api/jobs/:job/stop', wrap(req => gen.stopJob(req.params.job)));
+// Tạo lại 1 câu (bản mới thật sự, không dùng cache) – bắt buộc confirm
+app.post(P + '/lines/:lineId/generate', wrapAsync(async req => {
+  const b = req.body || {};
+  if (b.confirm !== true) throw store.httpError(400, 'Cần xác nhận trước khi gọi API (có thể phát sinh chi phí).');
+  const cur = lines.load(req.params.id).lines.find(l => l.id === req.params.lineId);
+  if (cur && cur.audioStatus === 'đã duyệt' && b.allowApproved !== true) throw store.httpError(409, 'Câu đã duyệt. Cần xác nhận rõ ràng nếu muốn tạo lại (file đã duyệt vẫn được giữ).');
+  return gen.generateLine(req.params.id, req.params.lineId, { fresh: b.fresh === true });
+}));
+app.post(P + '/lines/:lineId/approve', wrap(req => gen.approve(req.params.id, req.params.lineId, (req.body || {}).version)));
+app.post(P + '/lines/:lineId/reject', wrap(req => gen.reject(req.params.id, req.params.lineId)));
+app.get(P + '/audio/:lineId/:version', (req, res) => { try { res.sendFile(gen.audioFile(req.params.id, req.params.lineId, req.params.version)); } catch (e) { res.status(e.status || 500).json({ error: e.message }); } });
+
 // ---- Thư viện giọng ----
 app.get('/api/voices', wrap(() => ({ voices: voices.list(), catalog: voices.BUILTIN_CATALOG })));
 app.get('/api/voices/:code', wrap(req => voices.get(req.params.code)));
@@ -68,9 +88,19 @@ app.get('/api/audio/cache/:key.wav', (req, res) => {
 
 // ---- Dashboard (Giai đoạn 1: số liệu thật từ ổ đĩa; các số liệu audio = 0 cho đến Giai đoạn 5) ----
 app.get('/api/dashboard', wrap(() => {
-  const projects = store.listProjects();
-  return { projectCount: projects.length, totalAudioSeconds: 0, linesGenerated: 0, linesPendingReview: 0, estimatedCostUsd: usage.load().totals.costUsd, apiCalls: usage.load().totals.calls, projects };
+  const projects = store.listProjects().map(p => {
+    const L = lines.load(p.id).lines, ok = L.filter(l => l.audioStatus === 'đã duyệt').length;
+    return { ...p, lineCount: L.length, approved: ok, progress: L.length ? Math.round(ok / L.length * 100) : 0 };
+  });
+  let audioSec = 0, generated = 0, pending = 0;
+  for (const p of projects) for (const l of lines.load(p.id).lines) {
+    if ((l.versions || []).length) { generated++; audioSec += l.durationSec || 0; }
+    if (l.audioStatus === 'chờ duyệt') pending++;
+  }
+  const t = usage.load().totals;
+  return { projectCount: projects.length, totalAudioSeconds: audioSec, linesGenerated: generated, linesPendingReview: pending, estimatedCostUsd: t.costUsd, apiCalls: t.calls, projects };
 }));
+
 
 // ---- Cài đặt & cấu hình API (khóa chỉ lưu ở server, không bao giờ gửi về trình duyệt) ----
 app.get('/api/settings', wrap(() => ({ ...store.getSettings(), apiKeyConfigured: !!process.env.GEMINI_API_KEY })));

@@ -36,7 +36,14 @@ function summary(d) {
     estimate: est, longest: d.lines.reduce((m, l) => Math.max(m, l.text.length), 0) };
 }
 
-function get(id) { const d = load(id); return { ...d, summary: summary(d), emotions: director.EMOTIONS }; }
+function get(id) { const d = load(id); d.lines.forEach(l => (l.direction = director.buildDirection(l))); return { ...d, summary: summary(d), emotions: director.EMOTIONS }; }
+
+// Đọc-sửa-ghi một câu (đồng bộ nên không bị xen ngang giữa tiến trình tạo audio và thao tác của người dùng)
+function mutate(id, lineId, fn) {
+  const d = load(id), l = d.lines.find(x => x.id === lineId);
+  if (!l) throw store.httpError(404, 'Không tìm thấy câu');
+  const r = fn(l, d); save(id, d); return r === undefined ? l : r;
+}
 
 // Sửa một câu: chỉ cho phép các trường an toàn; đổi nội dung/cảm xúc/giọng/model sẽ đưa trạng thái về "chưa tạo" nếu chưa duyệt
 function patchLine(id, lineId, patch) {
@@ -66,7 +73,7 @@ function patchLine(id, lineId, patch) {
   if (patch.pauseBeforeMs !== undefined) l.pauseBeforeMs = Math.round(num(patch.pauseBeforeMs, 0, 5000));
   if (patch.pauseAfterMs !== undefined) l.pauseAfterMs = Math.round(num(patch.pauseAfterMs, 0, 5000));
   if (patch.model !== undefined) { if (!MODELS.includes(patch.model)) throw store.httpError(400, 'Model không hợp lệ'); if (l.model !== patch.model) { l.model = patch.model; touched = true; } }
-  if (touched && l.audioStatus !== 'đã duyệt') l.audioStatus = 'chưa tạo';
+  if (touched) { l.audioStatus = 'chưa tạo'; if (l.approvedVersion) l.approvedStale = true; }   // file đã duyệt vẫn được giữ nguyên trên đĩa
   save(id, d);
   return l;
 }
@@ -86,4 +93,4 @@ async function extractText(filename, base64) {
   throw store.httpError(400, 'Chỉ hỗ trợ file .txt và .docx');
 }
 
-module.exports = { load, parseProject, get, patchLine, extractText, summary, STATUS };
+module.exports = { mutate, load, parseProject, get, patchLine, extractText, summary, STATUS };

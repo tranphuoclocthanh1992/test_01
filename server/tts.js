@@ -97,17 +97,17 @@ function buildPrompt(text, direction) {
 }
 
 function cacheKey(p) {
-  return crypto.createHash('sha256').update(JSON.stringify([2 /* phiên bản xử lý audio */, p.modelKey, modelId(p.modelKey), p.providerVoice, p.text, p.direction || ''])).digest('hex').slice(0, 32);
+  return crypto.createHash('sha256').update(JSON.stringify([2 /* phiên bản xử lý audio */, p.modelKey, modelId(p.modelKey), p.providerVoice, p.text, p.direction || '', p.variant || ''])).digest('hex').slice(0, 32);
 }
 const cachePath = key => path.join(cacheDir(), key + '.wav');
 
 // Tạo audio. Trả về { key, file, cached, durationSec, usage }. Cache theo nội dung + cấu hình.
-async function synthesize({ text, modelKey, providerVoice, direction }) {
+async function synthesize({ text, modelKey, providerVoice, direction, variant }) {
   text = String(text || '').trim();
   if (!text) throw err(400, 'Nội dung trống');
   if (text.length > MAX_CHARS) throw err(400, `Câu quá dài (${text.length}/${MAX_CHARS} ký tự). Hãy chia nhỏ.`);
   if (!providerVoice) throw err(400, 'Chưa chọn giọng');
-  const key = cacheKey({ modelKey, providerVoice, text, direction });
+  const key = cacheKey({ modelKey, providerVoice, text, direction, variant });
   fs.mkdirSync(cacheDir(), { recursive: true });
   if (fs.existsSync(cachePath(key))) {
     usage.record({ kind: 'cache', model: modelId(modelKey) });
