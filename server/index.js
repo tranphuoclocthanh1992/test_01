@@ -6,6 +6,8 @@ const { execFile } = require('child_process');
 const cfg = require('./config');
 const store = require('./store');
 const voices = require('./voices');
+const tts = require('./tts');
+const usage = require('./usage');
 
 const app = express();
 app.use(express.json({ limit: '5mb' }));
@@ -30,10 +32,31 @@ app.get('/api/voices/:code', wrap(req => voices.get(req.params.code)));
 app.patch('/api/voices/:code', wrap(req => voices.update(req.params.code, req.body || {})));
 app.post('/api/voices/:code/reset', wrap(req => voices.reset(req.params.code)));
 
+// ---- TTS ----
+const wrapAsync = fn => async (req, res) => { try { res.json(await fn(req, res)); } catch (e) { res.status(e.status || 500).json({ error: e.message }); } };
+app.get('/api/tts/access', wrapAsync(() => tts.checkAccess()));
+app.get('/api/tts/usage', wrap(() => usage.load()));
+// Nghe thử giọng: BẮT BUỘC confirm:true vì có thể phát sinh chi phí
+app.post('/api/voices/:code/preview', wrapAsync(async req => {
+  const b = req.body || {};
+  if (b.confirm !== true) throw store.httpError(400, 'Cần xác nhận trước khi gọi API (có thể phát sinh chi phí).');
+  const v = voices.get(req.params.code);
+  if (v.type === 'cloned') throw store.httpError(400, 'Giọng nhân bản chưa được hỗ trợ tạo audio bằng Gemini TTS.');
+  const text = String(b.text || 'Em đã chờ anh suốt mười năm, vậy mà hôm nay anh lại nói chúng ta nên kết thúc.');
+  const r = await tts.synthesize({ text, modelKey: b.model || v.defaultModel, providerVoice: v.providerVoice, direction: v.persona });
+  return { url: `/api/audio/cache/${r.key}.wav`, cached: r.cached, durationSec: r.durationSec, usage: r.usage || null };
+}));
+app.post('/api/tts/estimate', wrap(req => tts.estimate((req.body || {}).items || [])));
+app.get('/api/audio/cache/:key.wav', (req, res) => {
+  if (!/^[a-f0-9]{32}$/.test(req.params.key)) return res.status(400).end();
+  const f = tts.cachePath(req.params.key);
+  fs.existsSync(f) ? res.sendFile(f) : res.status(404).end();
+});
+
 // ---- Dashboard (Giai đoạn 1: số liệu thật từ ổ đĩa; các số liệu audio = 0 cho đến Giai đoạn 5) ----
 app.get('/api/dashboard', wrap(() => {
   const projects = store.listProjects();
-  return { projectCount: projects.length, totalAudioSeconds: 0, linesGenerated: 0, linesPendingReview: 0, estimatedCostUsd: 0, apiCalls: 0, projects };
+  return { projectCount: projects.length, totalAudioSeconds: 0, linesGenerated: 0, linesPendingReview: 0, estimatedCostUsd: usage.load().totals.costUsd, apiCalls: usage.load().totals.calls, projects };
 }));
 
 // ---- Cài đặt & cấu hình API (khóa chỉ lưu ở server, không bao giờ gửi về trình duyệt) ----

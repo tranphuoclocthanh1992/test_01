@@ -10,4 +10,5 @@
 ## Tiến độ
 - [x] Giai đoạn 1: khung ứng dụng, dự án, lưu file, cài đặt, khóa API
 - [x] Giai đoạn 2: Voice Library (7 nhân vật, voice ID cố định)
-- [ ] 3: Gemini TTS · 4: Phân tích kịch bản · 5: Tạo/duyệt audio · 6: Ghép/xuất · 7: Kiểm thử
+- [x] Giai đoạn 3: Gemini TTS (kiểm tra quyền, cache, thống kê chi phí, thử lại)
+- [ ] 4: Phân tích kịch bản · 5: Tạo/duyệt audio · 6: Ghép/xuất · 7: Kiểm thử

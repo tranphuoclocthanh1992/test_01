@@ -68,9 +68,19 @@ const views = {
       <p style="font-size:13px;color:var(--mute);margin:0 0 10px">${esc(x.description)}</p>
       <div style="font-size:12px;color:var(--mute)">Voice ID: <code>${esc(x.voiceId)}</code><br>Model mặc định: ${MODEL[x.defaultModel]}</div>
       <div class="row" style="margin-top:12px"><button class="sec" data-edit="${x.code}">Chỉnh sửa</button>
-      <button class="sec" disabled title="Cần khóa API và tích hợp TTS (Giai đoạn 3)">▶ Nghe thử</button></div></div>`).join('')}</div>
+      <button class="sec" data-prev="${x.code}">▶ Nghe thử</button></div><audio controls style="width:100%;margin-top:10px;display:none" data-aud="${x.code}"></audio></div>`).join('')}</div>
     <div id="vedit"></div>`;
     v.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => edit(voices.find(x => x.code === b.dataset.edit)));
+    v.querySelectorAll('[data-prev]').forEach(b => b.onclick = guard(async () => {
+      const x = voices.find(y => y.code === b.dataset.prev);
+      if (!confirm(`Nghe thử ${x.code} sẽ gọi API Gemini (${MODEL[x.defaultModel]}) cho 1 câu mẫu và có thể phát sinh chi phí nhỏ. Cùng cấu hình lần sau sẽ lấy từ bộ nhớ đệm, không tốn thêm. Tiếp tục?`)) return;
+      b.disabled = true; b.textContent = '⏳ Đang tạo…';
+      try {
+        const r = await api(`/voices/${x.code}/preview`, 'POST', { confirm: true });
+        const a = v.querySelector(`[data-aud=${x.code}]`); a.src = r.url; a.style.display = 'block'; a.play();
+        toast(r.cached ? 'Lấy từ bộ nhớ đệm (không tốn phí)' : `Đã tạo ${r.durationSec.toFixed(1)} giây`, 'ok');
+      } finally { b.disabled = false; b.textContent = '▶ Nghe thử'; }
+    }));
 
     function edit(x) {
       const box = $('#vedit');
@@ -122,7 +132,19 @@ const views = {
       Lấy khóa tại <b>aistudio.google.com/apikey</b>.</p>
       <input id="ak" type="password" placeholder="Dán khóa API vào đây" autocomplete="off">
       <div class="row" style="margin-top:12px"><button id="aks">Lưu khóa</button>${s.apiKeyConfigured ? '<button class="sec" id="akd">Xóa khóa</button>' : ''}</div>
-      <p class="sub" style="margin:12px 0 0">Kiểm tra quyền truy cập model "gemini-3.8-flash-tts" và "gemini-3.8-flash-lite-tts" sẽ có ở Giai đoạn 3.</p></div>
+      <h2 style="margin-top:20px">Model TTS</h2>
+      <label>Model chất lượng – hội thoại, cảm xúc (Flash TTS)</label><input id="m1" value="${esc(s.models.flash)}">
+      <label>Model tiết kiệm – dẫn chuyện (Flash-Lite TTS)</label><input id="m2" value="${esc(s.models['flash-lite'])}">
+      <div class="two"><div><label>Giá tham khảo Flash: nhập (USD/1M token)</label><input id="p1" type="number" step="0.01" value="${s.pricing.flash.inputPerM}"></div>
+      <div><label>Flash: xuất audio (USD/1M token)</label><input id="p2" type="number" step="0.01" value="${s.pricing.flash.outputPerM}"></div>
+      <div><label>Flash-Lite: nhập</label><input id="p3" type="number" step="0.01" value="${s.pricing['flash-lite'].inputPerM}"></div>
+      <div><label>Flash-Lite: xuất audio</label><input id="p4" type="number" step="0.01" value="${s.pricing['flash-lite'].outputPerM}"></div>
+      <div><label>Khoảng cách tối thiểu giữa 2 lần gọi (ms)</label><input id="mi" type="number" value="${s.minIntervalMs}"></div>
+      <div><label>Số lần thử lại khi lỗi (0–5)</label><input id="mr" type="number" min="0" max="5" value="${s.maxRetries}"></div></div>
+      <p class="sub" style="margin:8px 0 0;font-size:13px">⚠️ Giá ở trên chỉ là số tham khảo chưa xác minh; hãy sửa theo bảng giá Google của bạn để ước tính chi phí đúng.</p>
+      <div class="row" style="margin-top:12px"><button class="sec" id="chk" ${s.apiKeyConfigured ? '' : 'disabled'}>🔍 Kiểm tra quyền truy cập model</button><span class="sub" style="margin:0;font-size:13px">Chỉ lấy danh sách model, không tạo audio, không tốn phí.</span></div>
+      <div id="chkres" style="margin-top:12px"></div></div>
+    <div class="card" style="margin-bottom:18px"><h2>Thống kê API</h2><div id="usage">Đang tải…</div></div>
     <div class="card" style="margin-bottom:18px"><h2>Bảo vệ chi phí</h2>
       <label>Giới hạn số câu mỗi lần tạo hàng loạt</label><input id="ml" type="number" min="1" max="500" value="${s.maxLinesPerBatch}">
       <label>Ngưỡng cảnh báo chi phí (USD)</label><input id="bl" type="number" min="0" step="1" value="${s.budgetLimitUsd}">
@@ -133,7 +155,20 @@ const views = {
       <tr><td>Thư mục dữ liệu</td><td><code>${esc(sys.dataDir)}</code></td></tr></table></div>`;
     $('#aks').onclick = guard(async () => { await api('/settings/api-key', 'PUT', { key: $('#ak').value }); toast('Đã lưu khóa API', 'ok'); render(); });
     const d = $('#akd'); if (d) d.onclick = guard(async () => { await api('/settings/api-key', 'DELETE'); toast('Đã xóa khóa'); render(); });
-    $('#ps').onclick = guard(async () => { await api('/settings', 'PUT', { maxLinesPerBatch: $('#ml').value, budgetLimitUsd: $('#bl').value, defaultModelMode: $('#mm').value }); toast('Đã lưu cài đặt', 'ok'); });
+    $('#ps').onclick = guard(async () => { await api('/settings', 'PUT', { maxLinesPerBatch: $('#ml').value, budgetLimitUsd: $('#bl').value, defaultModelMode: $('#mm').value,
+      models: { flash: $('#m1').value, 'flash-lite': $('#m2').value }, minIntervalMs: $('#mi').value, maxRetries: $('#mr').value,
+      pricing: { flash: { inputPerM: $('#p1').value, outputPerM: $('#p2').value }, 'flash-lite': { inputPerM: $('#p3').value, outputPerM: $('#p4').value } } }); toast('Đã lưu cài đặt', 'ok'); });
+    $('#chk').onclick = guard(async () => {
+      $('#chkres').textContent = 'Đang kiểm tra…';
+      try {
+        const a = await api('/tts/access');
+        $('#chkres').innerHTML = Object.entries(a.models).map(([k, m]) => `<div>${m.available ? '✅' : '❌'} <code>${esc(m.id)}</code> – ${m.available ? (m.methods.includes('generateContent') ? 'có quyền, hỗ trợ tạo audio' : 'có model nhưng không thấy generateContent') : 'KHÔNG có trong tài khoản của bạn'}</div>`).join('')
+          + (Object.values(a.models).some(m => !m.available) ? `<div class="sub" style="margin-top:8px">Các model TTS tài khoản bạn thấy được: ${a.similar.length ? a.similar.map(n => `<code>${esc(n)}</code>`).join(' ') : '(không có)'}. Sửa Model ID ở trên cho khớp rồi lưu.</div>` : '');
+      } catch (e) { $('#chkres').innerHTML = `<span class="tag bad">Lỗi</span> ${esc(e.message)}`; }
+    });
+    api('/tts/usage').then(u => { const t = u.totals; $('#usage').innerHTML = `<table><tr><td>Lượt gọi API</td><td>${t.calls}</td><td>Lấy từ bộ nhớ đệm</td><td>${t.cacheHits}</td></tr>
+      <tr><td>Token nhập</td><td>${t.inputTokens}</td><td>Token audio xuất</td><td>${t.outputTokens}</td></tr>
+      <tr><td>Lỗi</td><td>${t.errors}</td><td>Chi phí ước tính</td><td>$${t.costUsd.toFixed(4)}</td></tr></table>`; });
   },
 };
 

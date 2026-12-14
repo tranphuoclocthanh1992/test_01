@@ -98,6 +98,11 @@ const DEFAULT_SETTINGS = {
   maxLinesPerBatch: 40,        // giới hạn số câu mỗi lần tạo hàng loạt
   budgetLimitUsd: 10,          // ngưỡng cảnh báo chi phí
   defaultModelMode: 'auto',    // auto | quality | economy
+  models: { flash: 'gemini-3.8-flash-tts', 'flash-lite': 'gemini-3.8-flash-lite-tts' },
+  // Giá THAM KHẢO (USD / 1 triệu token). CHƯA xác minh cho model của bạn – hãy chỉnh theo bảng giá Google.
+  pricing: { flash: { inputPerM: 0.5, outputPerM: 10 }, 'flash-lite': { inputPerM: 0.25, outputPerM: 5 } },
+  minIntervalMs: 1500,         // giới hạn tốc độ gọi API
+  maxRetries: 2,               // số lần thử lại khi lỗi mạng/429/5xx (không thử lại vô hạn)
 };
 function getSettings() { return { ...DEFAULT_SETTINGS, ...readJson(settingsFile(), {}) }; }
 function saveSettings(patch) {
@@ -106,6 +111,14 @@ function saveSettings(patch) {
   if (patch.maxLinesPerBatch !== undefined) s.maxLinesPerBatch = Math.round(n(patch.maxLinesPerBatch, 1, 500, s.maxLinesPerBatch));
   if (patch.budgetLimitUsd !== undefined) s.budgetLimitUsd = n(patch.budgetLimitUsd, 0, 100000, s.budgetLimitUsd);
   if (['auto', 'quality', 'economy'].includes(patch.defaultModelMode)) s.defaultModelMode = patch.defaultModelMode;
+  if (patch.models) for (const k of ['flash', 'flash-lite']) {
+    const id = String(patch.models[k] ?? '').trim();
+    if (id) { if (!/^[a-z0-9][a-z0-9.\-]{2,80}$/i.test(id)) throw httpError(400, 'Model ID không hợp lệ'); s.models = { ...s.models, [k]: id }; }
+  }
+  if (patch.pricing) for (const k of ['flash', 'flash-lite']) for (const f of ['inputPerM', 'outputPerM'])
+    if (patch.pricing[k]?.[f] !== undefined) s.pricing = { ...s.pricing, [k]: { ...s.pricing[k], [f]: n(patch.pricing[k][f], 0, 1000, s.pricing[k][f]) } };
+  if (patch.minIntervalMs !== undefined) s.minIntervalMs = Math.round(n(patch.minIntervalMs, 0, 60000, s.minIntervalMs));
+  if (patch.maxRetries !== undefined) s.maxRetries = Math.round(n(patch.maxRetries, 0, 5, s.maxRetries));
   writeJson(settingsFile(), s);
   return s;
 }
