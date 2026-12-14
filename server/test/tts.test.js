@@ -28,7 +28,7 @@ test.before(async () => {
 });
 test.after(() => srv.close());
 
-const P = { text: 'Em đã chờ anh.', modelKey: 'flash', providerVoice: 'Aoede', direction: 'Buồn, chậm.' };
+const P = { text: 'Em đã chờ anh.', modelKey: 'flash', providerVoice: 'Aoede', direction: 'bằng giọng buồn, chậm' };
 
 test('kiểm tra quyền truy cập: thấy model có, model thiếu báo không có', async () => {
   const a = await tts.checkAccess();
@@ -44,7 +44,8 @@ test('tạo audio: WAV hợp lệ, khóa gửi qua header, chỉ dẫn tách kh�
   const h = hits.find(x => x.body); assert.strictEqual(h.key, process.env.GEMINI_API_KEY);
   assert.ok(!h.url.includes('key='), 'khóa không nằm trong URL');
   const sent = h.body.contents[0].parts[0].text;
-  assert.ok(sent.includes('### Lời thoại\nEm đã chờ anh.') && sent.includes('Buồn, chậm.'));
+  assert.strictEqual(sent, 'Nói bằng giọng buồn, chậm: Em đã chờ anh.');
+  assert.ok(!h.body.systemInstruction);
   assert.strictEqual(h.body.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, 'Aoede');
 });
 test('cache: cùng nội dung + cấu hình không gọi API lại; đổi giọng thì gọi', async () => {

@@ -43,7 +43,7 @@ app.post('/api/voices/:code/preview', wrapAsync(async req => {
   const v = voices.get(req.params.code);
   if (v.type === 'cloned') throw store.httpError(400, 'Giọng nhân bản chưa được hỗ trợ tạo audio bằng Gemini TTS.');
   const text = String(b.text || 'Em đã chờ anh suốt mười năm, vậy mà hôm nay anh lại nói chúng ta nên kết thúc.');
-  const r = await tts.synthesize({ text, modelKey: b.model || v.defaultModel, providerVoice: v.providerVoice, direction: v.persona });
+  const r = await tts.synthesize({ text, modelKey: b.model || v.defaultModel, providerVoice: v.providerVoice, direction: b.direction });
   return { url: `/api/audio/cache/${r.key}.wav`, cached: r.cached, durationSec: r.durationSec, usage: r.usage || null };
 }));
 app.post('/api/tts/estimate', wrap(req => tts.estimate((req.body || {}).items || [])));

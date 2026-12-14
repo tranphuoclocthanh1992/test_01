@@ -89,10 +89,11 @@ async function checkAccess() {
   return out;
 }
 
-// Ghép chỉ dẫn diễn xuất + lời thoại. Chỉ dẫn nằm trong khối "ghi chú đạo diễn" tách khỏi lời thoại.
+// Chỉ dẫn diễn xuất: model này KHÔNG hỗ trợ systemInstruction (đã thử: lỗi 400) và khối chỉ dẫn dài bị đọc thành tiếng
+// (đo thực tế: câu 4,5s thành 22s). Vì vậy dùng một tiền tố RẤT NGẮN theo cách Google mô tả ("Nói ...: <lời thoại>").
 function buildPrompt(text, direction) {
-  if (!direction) return text;
-  return `Đọc đoạn lời thoại dưới đây bằng tiếng Việt. Phần "Chỉ dẫn diễn xuất" chỉ để định hướng cách đọc, KHÔNG đọc thành tiếng.\n\n### Chỉ dẫn diễn xuất\n${direction}\n\n### Lời thoại\n${text}`;
+  direction = String(direction || '').replace(/[\r\n:]+/g, ' ').trim().slice(0, 120);
+  return direction ? `Nói ${direction}: ${text}` : text;
 }
 
 function cacheKey(p) {
