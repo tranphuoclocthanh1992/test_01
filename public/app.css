@@ -31,3 +31,4 @@ table{width:100%;border-collapse:collapse}td,th{padding:10px 8px;border-bottom:1
 code{background:var(--panel2);padding:1px 6px;border-radius:5px}
 .vgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px}
 .two{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:0 14px}
+td select{min-width:118px}td select[data-f=intensity]{min-width:64px}

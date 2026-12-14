@@ -49,11 +49,63 @@ const views = {
   },
 
   async project(v, id) {
-    const p = await api('/projects/' + id);
-    v.innerHTML = `<h1>${esc(p.name)}</h1><p class="sub">${p.id} · Dán kịch bản gốc tại đây. Việc tự động tách cảnh/câu thoại sẽ có ở Giai đoạn 4.</p>
-    <div class="card"><label>Kịch bản (giữ nguyên nội dung, không bị sửa)</label><textarea id="sc" placeholder="Dán kịch bản tiếng Việt vào đây…">${esc(p.script)}</textarea>
-    <div class="row" style="margin-top:12px"><button id="ss">Lưu kịch bản</button><button class="sec" onclick="location.hash='#/projects'">← Danh sách dự án</button></div></div>`;
-    $('#ss').onclick = guard(async () => { await api(`/projects/${id}/script`, 'PUT', { text: $('#sc').value }); toast('Đã lưu kịch bản', 'ok'); });
+    const [p, vl] = await Promise.all([api('/projects/' + id), api('/voices')]);
+    let L = await api(`/projects/${id}/lines`);
+    const voiceOpts = sel => vl.voices.map(x => `<option value="${x.code}" ${x.code === sel ? 'selected' : ''}>${x.code} – ${esc(x.name)}</option>`).join('');
+    const opt = (arr, sel) => arr.map(x => `<option ${x === sel ? 'selected' : ''}>${x}</option>`).join('');
+    v.innerHTML = `<h1>${esc(p.name)}</h1><p class="sub">${p.id} · Dán hoặc nhập kịch bản, rồi bấm <b>Phân tích</b> để tách cảnh và câu thoại. Bước này không gọi API, không tốn phí.</p>
+    <div class="card"><div class="row sp"><label style="margin:0">Kịch bản (nội dung được giữ nguyên, không bị viết lại)</label>
+      <span class="row"><input type="file" id="sf" accept=".txt,.docx" style="display:none"><button class="sec" id="sfb">📄 Nhập file TXT / DOCX</button></span></div>
+      <textarea id="sc" placeholder="Ví dụ:&#10;# Cảnh 1: Buổi tối cuối cùng&#10;Trời đã khuya, căn bếp chỉ còn ánh đèn vàng.&#10;NU01 (giọng run run): Em đã chờ anh suốt mười năm...&#10;NAM01: Anh xin lỗi.">${esc(p.script)}</textarea>
+      <p class="sub" style="font-size:13px;margin:8px 0 0">Quy ước: dòng bắt đầu <code>#</code> hoặc <code>Cảnh 2:</code> hoặc <code>---</code> là cảnh mới · <code>Tên nhân vật: lời thoại</code> (tên hoặc mã như NU01) · <code>(chỉ dẫn)</code> đầu câu chỉ dùng để chọn cảm xúc và không bị đọc · dòng không có nhãn là lời dẫn chuyện.</p>
+      <div class="row" style="margin-top:12px"><button id="ss" class="sec">Lưu kịch bản</button><button id="sp">🔎 Phân tích kịch bản</button><button class="sec" onclick="location.hash='#/projects'">← Danh sách dự án</button></div></div>
+    <div id="res"></div>`;
+    const save = async () => { await api(`/projects/${id}/script`, 'PUT', { text: $('#sc').value }); };
+    $('#ss').onclick = guard(async () => { await save(); toast('Đã lưu kịch bản', 'ok'); });
+    $('#sfb').onclick = () => $('#sf').click();
+    $('#sf').onchange = guard(async e => {
+      const f = e.target.files[0]; if (!f) return;
+      if (f.size > 15e6) throw new Error('File quá lớn (tối đa 15MB)');
+      const buf = new Uint8Array(await f.arrayBuffer()); let bin = ''; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+      const r = await api(`/projects/${id}/script/import`, 'POST', { filename: f.name, data: btoa(bin) });
+      $('#sc').value = r.text; toast(`Đã nhập ${f.name} (${r.characters} ký tự)`, 'ok'); e.target.value = '';
+    });
+    $('#sp').onclick = guard(async () => {
+      await save();
+      let replace = false;
+      if (L.lines.length) {
+        const approved = L.lines.some(l => ['chờ duyệt', 'đã duyệt'].includes(l.audioStatus));
+        if (!confirm(approved ? 'CẢNH BÁO: có câu đã tạo/duyệt audio. Phân tích lại sẽ thay thế toàn bộ danh sách câu và các chỉnh sửa. Vẫn tiếp tục?' : 'Dự án đã có danh sách câu. Phân tích lại sẽ thay thế các chỉnh sửa hiện tại. Tiếp tục?')) return;
+        replace = approved ? 'force' : true;
+      }
+      const sm = await api(`/projects/${id}/parse`, 'POST', { replace });
+      toast(`Đã tách ${sm.scenes} cảnh, ${sm.lines} câu`, 'ok'); L = await api(`/projects/${id}/lines`); show();
+    });
+
+    function show() {
+      const res = $('#res'); if (!L.lines.length) { res.innerHTML = ''; return; }
+      const sm = L.summary, e = sm.estimate;
+      res.innerHTML = `<div class="grid" style="margin-top:18px">${[['Số cảnh', sm.scenes], ['Số câu', sm.lines], ['Số ký tự', sm.characters.toLocaleString('vi-VN')],
+        ['Thời lượng ước tính', fmtDur(e.approxSeconds)], ['Chi phí ước tính (tạo hết)', '$' + e.costUsd.toFixed(3)]].map(([k, x]) => `<div class="card stat"><span>${k}</span><b style="font-size:22px">${esc(x)}</b></div>`).join('')}</div>
+      ${sm.warnings.length ? `<div class="card" style="margin-bottom:14px;border-color:var(--warn)"><h2>⚠️ Cần kiểm tra (${sm.warnings.length})</h2><div style="font-size:13px;color:var(--mute)">${sm.warnings.slice(0, 15).map(esc).join('<br>')}${sm.warnings.length > 15 ? '<br>…' : ''}</div></div>` : ''}
+      ${L.scenes.map(sc => `<div class="card" style="margin-bottom:14px"><h2>${sc.id}${sc.title ? ' – ' + esc(sc.title) : ''} <span class="tag">${sc.lineIds.length} câu</span></h2>
+        <table><tr><th>Mã</th><th>Nhân vật</th><th>Nội dung</th><th>Cảm xúc</th><th>Mạnh</th><th>Model</th><th>Tốc độ · Nghỉ</th></tr>
+        ${L.lines.filter(l => l.scene === sc.id).map(l => `<tr data-l="${l.id}" ${l.flagged ? 'style="background:#3d322015"' : ''}>
+          <td style="white-space:nowrap;font-size:12px">${l.id}<br><span class="tag">${l.audioStatus}</span></td>
+          <td><select data-f="speaker" style="min-width:150px">${voiceOpts(l.speaker)}</select>${l.flagged ? '<div class="tag warn" style="margin-top:4px">chọn lại</div>' : ''}</td>
+          <td style="min-width:280px"><textarea data-f="text" style="min-height:54px">${esc(l.text)}</textarea>${l.note ? `<div style="font-size:12px;color:var(--mute)">chỉ dẫn gốc: ${esc(l.note)}</div>` : ''}</td>
+          <td><select data-f="emotion">${opt(L.emotions, l.emotion)}</select></td>
+          <td><select data-f="intensity">${[1, 2, 3, 4, 5].map(n => `<option ${n === l.intensity ? 'selected' : ''}>${n}</option>`).join('')}</select></td>
+          <td><select data-f="model"><option value="flash" ${l.model === 'flash' ? 'selected' : ''}>Flash</option><option value="flash-lite" ${l.model === 'flash-lite' ? 'selected' : ''}>Flash-Lite</option></select></td>
+          <td style="font-size:12px;color:var(--mute);white-space:nowrap">×${l.speed} · ${l.pauseAfterMs}ms</td></tr>`).join('')}</table></div>`).join('')}
+      <p class="sub">Việc tạo audio, nghe thử và duyệt từng câu sẽ có ở Giai đoạn 5.</p>`;
+      res.querySelectorAll('[data-f]').forEach(el => el.onchange = guard(async () => {
+        const tr = el.closest('tr'); const val = el.value;
+        try { await api(`/projects/${id}/lines/${tr.dataset.l}`, 'PATCH', { [el.dataset.f]: val }); toast('Đã cập nhật', 'ok'); L = await api(`/projects/${id}/lines`); show(); }
+        catch (err) { L = await api(`/projects/${id}/lines`); show(); throw err; }
+      }));
+    }
+    show();
   },
 
   async voices(v) {

@@ -8,15 +8,18 @@ const store = require('./store');
 const voices = require('./voices');
 const tts = require('./tts');
 const usage = require('./usage');
+const lines = require('./lines');
 
 const app = express();
-app.use(express.json({ limit: '5mb' }));
+app.use(express.json({ limit: '25mb' }));
 app.use(express.static(path.join(cfg.ROOT, 'public')));
 
 const wrap = fn => (req, res) => {
   try { const r = fn(req, res); if (r !== undefined) res.json(r); }
   catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 };
+
+const wrapAsync = fn => async (req, res) => { try { res.json(await fn(req, res)); } catch (e) { res.status(e.status || 500).json({ error: e.message }); } };
 
 // ---- Dự án ----
 app.get('/api/projects', wrap(() => store.listProjects()));
@@ -26,6 +29,17 @@ app.patch('/api/projects/:id', wrap(req => store.updateProject(req.params.id, re
 app.put('/api/projects/:id/script', wrap(req => { store.saveScript(req.params.id, (req.body || {}).text || ''); return { ok: true }; }));
 app.delete('/api/projects/:id', wrap(req => { store.deleteProject(req.params.id); return { ok: true }; }));
 
+// ---- Kịch bản & câu thoại ----
+app.post('/api/projects/:id/script/import', wrapAsync(async req => {
+  const { filename, data } = req.body || {};
+  const text = await lines.extractText(filename, data);
+  store.saveScript(req.params.id, text);
+  return { text, characters: text.length };
+}));
+app.post('/api/projects/:id/parse', wrap(req => lines.parseProject(req.params.id, { replace: (req.body || {}).replace === 'force' ? 'force' : !!(req.body || {}).replace })));
+app.get('/api/projects/:id/lines', wrap(req => lines.get(req.params.id)));
+app.patch('/api/projects/:id/lines/:lineId', wrap(req => lines.patchLine(req.params.id, req.params.lineId, req.body || {})));
+
 // ---- Thư viện giọng ----
 app.get('/api/voices', wrap(() => ({ voices: voices.list(), catalog: voices.BUILTIN_CATALOG })));
 app.get('/api/voices/:code', wrap(req => voices.get(req.params.code)));
@@ -33,7 +47,6 @@ app.patch('/api/voices/:code', wrap(req => voices.update(req.params.code, req.bo
 app.post('/api/voices/:code/reset', wrap(req => voices.reset(req.params.code)));
 
 // ---- TTS ----
-const wrapAsync = fn => async (req, res) => { try { res.json(await fn(req, res)); } catch (e) { res.status(e.status || 500).json({ error: e.message }); } };
 app.get('/api/tts/access', wrapAsync(() => tts.checkAccess()));
 app.get('/api/tts/usage', wrap(() => usage.load()));
 // Nghe thử giọng: BẮT BUỘC confirm:true vì có thể phát sinh chi phí
