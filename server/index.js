@@ -64,7 +64,7 @@ app.get('/api/settings', wrap(() => ({ ...store.getSettings(), apiKeyConfigured:
 app.put('/api/settings', wrap(req => ({ ...store.saveSettings(req.body || {}), apiKeyConfigured: !!process.env.GEMINI_API_KEY })));
 app.put('/api/settings/api-key', wrap(req => {
   const key = String((req.body || {}).key || '').trim();
-  if (!/^[A-Za-z0-9_\-]{20,200}$/.test(key)) throw store.httpError(400, 'Khóa API có định dạng không hợp lệ');
+  if (!/^[A-Za-z0-9_.~+\/=\-]{20,400}$/.test(key)) throw store.httpError(400, 'Khóa API có định dạng không hợp lệ');
   cfg.setEnvVar('GEMINI_API_KEY', key);
   return { apiKeyConfigured: true };
 }));
