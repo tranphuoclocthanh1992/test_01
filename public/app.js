@@ -13,6 +13,13 @@ function toast(msg, kind = '') {
   const t = $('#toast'); t.textContent = msg; t.className = kind; t.style.display = 'block';
   clearTimeout(toast.t); toast.t = setTimeout(() => (t.style.display = 'none'), 3500);
 }
+const ask = msg => new Promise(res => {
+  const o = document.createElement('div'); o.className = 'ov';
+  o.innerHTML = '<div class="dlg card"><p style="white-space:pre-wrap"></p><div class="row" style="margin-top:16px;justify-content:flex-end"><button class="sec">Hủy</button><button>Đồng ý</button></div></div>';
+  o.querySelector('p').textContent = msg; document.body.appendChild(o);
+  const [no, yes] = o.querySelectorAll('button'); const done = v => { o.remove(); res(v); };
+  no.onclick = () => done(false); yes.onclick = () => done(true); yes.focus();
+});
 const guard = fn => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message, 'bad'); } };
 
 const views = {
@@ -43,7 +50,7 @@ const views = {
     $('#pc').onclick = guard(async () => { const p = await api('/projects', 'POST', { name: $('#pn').value, description: $('#pd').value }); toast('Đã tạo ' + p.id, 'ok'); location.hash = '#/project/' + p.id; });
     v.querySelectorAll('[data-open]').forEach(b => b.onclick = () => (location.hash = '#/project/' + b.dataset.open));
     v.querySelectorAll('[data-del]').forEach(b => b.onclick = guard(async () => {
-      if (!confirm('Xóa vĩnh viễn dự án ' + b.dataset.del + ' cùng toàn bộ audio của nó?')) return;
+      if (!await ask('Xóa vĩnh viễn dự án ' + b.dataset.del + ' cùng toàn bộ audio của nó?')) return;
       await api('/projects/' + b.dataset.del, 'DELETE'); render();
     }));
   },
@@ -75,7 +82,7 @@ const views = {
       let replace = false;
       if (L.lines.length) {
         const approved = L.lines.some(l => ['chờ duyệt', 'đã duyệt'].includes(l.audioStatus));
-        if (!confirm(approved ? 'CẢNH BÁO: có câu đã tạo/duyệt audio. Phân tích lại sẽ thay thế toàn bộ danh sách câu và các chỉnh sửa. Vẫn tiếp tục?' : 'Dự án đã có danh sách câu. Phân tích lại sẽ thay thế các chỉnh sửa hiện tại. Tiếp tục?')) return;
+        if (!await ask(approved ? 'CẢNH BÁO: có câu đã tạo/duyệt audio. Phân tích lại sẽ thay thế toàn bộ danh sách câu và các chỉnh sửa. Vẫn tiếp tục?' : 'Dự án đã có danh sách câu. Phân tích lại sẽ thay thế các chỉnh sửa hiện tại. Tiếp tục?')) return;
         replace = approved ? 'force' : true;
       }
       const sm = await api(`/projects/${id}/parse`, 'POST', { replace });
@@ -125,7 +132,7 @@ const views = {
     v.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => edit(voices.find(x => x.code === b.dataset.edit)));
     v.querySelectorAll('[data-prev]').forEach(b => b.onclick = guard(async () => {
       const x = voices.find(y => y.code === b.dataset.prev);
-      if (!confirm(`Nghe thử ${x.code} sẽ gọi API Gemini (${MODEL[x.defaultModel]}) cho 1 câu mẫu và có thể phát sinh chi phí nhỏ. Cùng cấu hình lần sau sẽ lấy từ bộ nhớ đệm, không tốn thêm. Tiếp tục?`)) return;
+      if (!await ask(`Nghe thử ${x.code} sẽ gọi API Gemini (${MODEL[x.defaultModel]}) cho 1 câu mẫu và có thể phát sinh chi phí nhỏ. Cùng cấu hình lần sau sẽ lấy từ bộ nhớ đệm, không tốn thêm. Tiếp tục?`)) return;
       b.disabled = true; b.textContent = '⏳ Đang tạo…';
       try {
         const r = await api(`/voices/${x.code}/preview`, 'POST', { confirm: true });
@@ -160,8 +167,8 @@ const views = {
         if (patch.type === 'cloned') patch.consent = { confirmed: $('#cc').checked, owner: $('#co').value, note: $('#cn').value };
         save(patch)();
       };
-      $('#vreset').onclick = guard(async () => { if (!confirm('Khôi phục ' + x.code + ' về hồ sơ mẫu? Voice ID được giữ nguyên.')) return; await api(`/voices/${x.code}/reset`, 'POST'); toast('Đã khôi phục', 'ok'); render(); });
-      $('#vrot').onclick = () => { if (confirm('Voice ID hiện tại sẽ bị thay bằng mã mới. Chỉ làm khi thật sự cần. Tiếp tục?')) save({ rotateVoiceId: true })(); };
+      $('#vreset').onclick = guard(async () => { if (!await ask('Khôi phục ' + x.code + ' về hồ sơ mẫu? Voice ID được giữ nguyên.')) return; await api(`/voices/${x.code}/reset`, 'POST'); toast('Đã khôi phục', 'ok'); render(); });
+      $('#vrot').onclick = async () => { if (await ask('Voice ID hiện tại sẽ bị thay bằng mã mới. Chỉ làm khi thật sự cần. Tiếp tục?')) save({ rotateVoiceId: true })(); };
       $('#vclose').onclick = () => (box.innerHTML = '');
     }
   },
@@ -234,7 +241,7 @@ const views = {
     function drawList() {
       $('#ll').innerHTML = L.scenes.map(sc => `<div class="sc">${sc.id}${sc.title ? ' · ' + esc(sc.title) : ''}</div>` + L.lines.filter(l => l.scene === sc.id).map(l =>
         `<div class="li ${l.id === sel ? 'on' : ''}" data-id="${l.id}"><span class="dot ${ST[l.audioStatus]}" title="${l.audioStatus}"></span><b>${l.speaker}</b> <span>${esc(l.text.slice(0, 60))}${l.text.length > 60 ? '…' : ''}</span></div>`).join('')).join('');
-      document.querySelectorAll('.li').forEach(el => el.onclick = async () => { if (dirty && !confirm('Bạn có chỉnh sửa chưa lưu. Bỏ qua?')) return; sel = localStorage.vsLine = el.dataset.id; dirty = false; drawList(); drawEditor(); drawPlayer(); drawBar(); });
+      document.querySelectorAll('.li').forEach(el => el.onclick = async () => { if (dirty && !await ask('Bạn có chỉnh sửa chưa lưu. Bỏ qua?')) return; sel = localStorage.vsLine = el.dataset.id; dirty = false; drawList(); drawEditor(); drawPlayer(); drawBar(); });
     }
     function drawEditor() {
       const l = lineBy(sel); if (!l) return;
@@ -346,7 +353,7 @@ const views = {
       toast('Đang tải lên…'); await api(`/projects/${pid}/assets`, 'POST', { kind, filename: f.name, data: btoa(bin) }); await api(`/projects/${pid}/export/options`, 'PUT', collect()); toast('Đã tải lên ' + f.name, 'ok'); render();
     });
     $('#xmb').onclick = () => $('#xmf').click(); $('#xmf').onchange = upload('music'); $('#xsb').onclick = () => $('#xsf').click(); $('#xsf').onchange = upload('sfx');
-    v.querySelectorAll('[data-delasset]').forEach(b => b.onclick = guard(async e => { e.preventDefault(); if (!confirm('Xóa file này khỏi dự án?')) return; await api(`/projects/${pid}/assets/${b.dataset.delasset}`, 'DELETE'); render(); }));
+    v.querySelectorAll('[data-delasset]').forEach(b => b.onclick = guard(async e => { e.preventDefault(); if (!await ask('Xóa file này khỏi dự án?')) return; await api(`/projects/${pid}/assets/${b.dataset.delasset}`, 'DELETE'); render(); }));
     const exportRun = guard(async body => {
       const st = $('#xst'); st.textContent = '⏳ Đang ghép bằng FFmpeg…'; document.querySelectorAll('#xgo,[data-scene]').forEach(b => (b.disabled = true));
       try { await api(`/projects/${pid}/export/options`, 'PUT', collect()); const r = await api(`/projects/${pid}/export/run`, 'POST', body);
@@ -417,7 +424,7 @@ const views = {
     let stT; const stPoll = () => { clearInterval(stT); stT = setInterval(guard(async () => { const r = await api('/selftest/status'); drawSt(r); if (r.status !== 'running') clearInterval(stT); }), 1500); };
     api('/selftest/plan').then(p => { $('#stinfo').innerHTML = `Kịch bản mẫu: <b>${p.scenes} cảnh, ${p.lines} câu, ${p.characters} ký tự</b> · dự kiến ~${p.apiCallsExpected} lượt gọi API · chi phí ước tính <b>$${p.estimate.costUsd.toFixed(3)}</b> (giá tham khảo) · FFmpeg ${p.ffmpeg ? '✅' : '❌'} · Khóa API ${p.apiKeyConfigured ? '✅' : '❌ chưa có'}`; if (!p.ffmpeg || !p.apiKeyConfigured) $('#stgo').disabled = true; window._stplan = p; });
     api('/selftest/status').then(r => { drawSt(r); if (r.status === 'running') stPoll(); });
-    $('#stgo').onclick = guard(async () => { const p = window._stplan; if (!confirm(`Bài kiểm thử sẽ gọi API Gemini thật khoảng ${p.apiCallsExpected} lần cho ${p.lines} câu, chi phí ước tính khoảng $${p.estimate.costUsd.toFixed(3)} (có thể lệch). Tiếp tục?`)) return; drawSt(await api('/selftest/start', 'POST', { confirm: true })); stPoll(); });
+    $('#stgo').onclick = guard(async () => { const p = window._stplan; if (!await ask(`Bài kiểm thử sẽ gọi API Gemini thật khoảng ${p.apiCallsExpected} lần cho ${p.lines} câu, chi phí ước tính khoảng $${p.estimate.costUsd.toFixed(3)} (có thể lệch). Tiếp tục?`)) return; drawSt(await api('/selftest/start', 'POST', { confirm: true })); stPoll(); });
     $('#ststop').onclick = guard(async () => { drawSt(await api('/selftest/stop', 'POST')); });
     v._cleanup = () => clearInterval(stT);
     api('/tts/usage').then(u => { const t = u.totals; $('#usage').innerHTML = `<table><tr><td>Lượt gọi API</td><td>${t.calls}</td><td>Lấy từ bộ nhớ đệm</td><td>${t.cacheHits}</td></tr>
