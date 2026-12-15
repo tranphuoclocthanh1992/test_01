@@ -145,6 +145,11 @@ app.get('/api/system', (req, res) => {
 
 if (require.main === module) {
   store.ensureBase();
-  app.listen(cfg.PORT, '127.0.0.1', () => console.log(`VOICE STUDIO chạy tại http://localhost:${cfg.PORT}`));
+  const server = app.listen(cfg.PORT, '127.0.0.1', () => console.log(`VOICE STUDIO chạy tại http://localhost:${cfg.PORT}`));
+  server.on('error', e => {
+    if (e.code === 'EADDRINUSE') console.error(`\nCổng ${cfg.PORT} đang bị chiếm: có lẽ VOICE STUDIO (bản cũ) vẫn đang chạy.\nCách xử lý:\n  1) Đóng cửa sổ đen cũ của VOICE STUDIO, hoặc\n  2) Gõ: taskkill /F /IM node.exe   rồi chạy lại start.bat\n  (Hoặc đổi cổng: thêm dòng PORT=3211 vào file .env)\n`);
+    else console.error('Không khởi động được:', e.message);
+    process.exit(1);
+  });
 }
 module.exports = app;
